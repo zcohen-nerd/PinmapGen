@@ -64,12 +64,13 @@ The fastest way to see PinmapGen work — no Fusion, no install:
    `firmware/micropython/pinmap_micropython.py`,
    `firmware/include/pinmap_arduino.h`, `firmware/docs/PINOUT.md`, and
    `firmware/docs/pinout.mmd`.
-5. **Validation warnings** — PinmapGen prints advisories to the terminal
-   (special/strapping pins, lonely differential-pair halves, bare-number pin
-   names, …) and mirrors them into `pinmap.json` under
-   `metadata.validation_warnings`. Warnings never block generation; add
-   `--strict` to turn real errors (pin conflicts, dropped pins) into a
-   non-zero exit for CI.
+5. **Errors and warnings** — PinmapGen either writes a pin map that
+   matches the netlist or fails and writes nothing. **Errors** (a pin name
+   it does not recognise, a pin on two nets, a damaged CSV row, …) stop the
+   run with exit code 3. **Warnings** (strapping pins, a net on several
+   pins, …) are printed and recorded in `pinmap.json`, and the files are
+   still written; add `--strict` to make warnings stop the run too (good
+   for CI). Details: [docs/diagnostics.md](docs/diagnostics.md).
 6. **See a full example** — [`examples/simple_led/`](examples/simple_led/) has
    the input and every generated file committed, so you can diff your `out/`
    against it.
@@ -254,8 +255,11 @@ Then from the PinmapGen folder:
 
 > **The `Pin` column must hold the chip's logical pin name** (`GP15`,
 > `GPIO4`, `PA0`) — not the physical package pad number. A bare number like
-> `2` is read as *GPIO 2*, and PinmapGen prints a warning when it makes
-> that assumption, because pad 2 of an RP2040 is actually GPIO 0.
+> `2` is refused (error `E202`), because PinmapGen cannot tell GPIO 2 from
+> package pad 2 — and pad 2 of an RP2040 is actually GPIO 0. If your
+> column really holds logical GPIO numbers, pass `--allow-numeric-pins`.
+> A separate `Pad` / `Pin Number` column is fine: it is recorded but never
+> used to choose the GPIO.
 
 ```bash
 python -m tools.pinmapgen.cli --csv my_netlist.csv --mcu rp2040 --mcu-ref U1 --out-root output --mermaid
@@ -265,7 +269,8 @@ Handy extras:
 
 ```bash
 python -m tools.pinmapgen.cli --list-mcus     # see every supported chip
-python -m tools.pinmapgen.cli ... --strict    # fail (exit code 2) on validation errors (pin conflicts, dropped pins) — great for CI
+python -m tools.pinmapgen.cli ... --strict    # warnings stop the run too (exit code 3, nothing written) — great for CI
+python -m tools.pinmapgen.cli ... --diagnostics-file run.json   # machine-readable report of the run
 python -m tools.pinmapgen.watch hardware/exports/   # auto-regenerate whenever a CSV changes
 ```
 
@@ -273,7 +278,10 @@ Tip for Windows: open the PinmapGen folder in File Explorer, click the
 address bar, type `cmd`, and press Enter — that opens a terminal already in
 the right place.
 
-Full reference: [docs/usage.md](docs/usage.md). Team workflows and CI
+Exit codes: `0` generated, `1` fatal error, `2` wrong command line,
+`3` validation failed (nothing written). Full reference:
+[docs/usage.md](docs/usage.md); errors, warnings and failure behaviour:
+[docs/diagnostics.md](docs/diagnostics.md). Team workflows and CI
 recipes: [docs/workflows.md](docs/workflows.md).
 
 ---
@@ -292,10 +300,11 @@ get before installing anything:
 
 ## Current status & known limits
 
-- **Maturity:** early / alpha. `pyproject.toml` is at **0.1.0**; the source is
-  stable enough for personal, classroom, and small-team use, and the full test
-  suite (388 tests) plus example-drift checks run on every push across
-  Linux / Windows / macOS and Python 3.11–3.14. Check the
+- **Maturity:** early / alpha (0.x). The test suite and example-drift
+  checks run on every push across Linux / Windows / macOS and Python
+  3.11–3.14. What changed in each version is in
+  [CHANGELOG.md](CHANGELOG.md); upgrading from 0.5.x is covered by the
+  [0.6.0 migration guide](docs/releases/0.6.0/MIGRATION_GUIDE.md). Check the
   [Releases page](https://github.com/zcohen-nerd/PinmapGen/releases) for tagged
   builds; if a tag and `pyproject.toml` disagree, `main` is the source of truth
   and the CLI's `--version` reports the packaged value.
@@ -312,10 +321,20 @@ get before installing anything:
 - **Coverage:** 13 built-in MCU profiles (`--list-mcus`); others via a TOML
   file, no code (`docs/extending.md`).
 - **Not** a schematic checker or DRC tool — it validates *pin assignment*
-  (conflicts, roles, special pins), not electrical correctness. Outputs are
-  overwritten in place on regeneration; there is no merge step.
-- `normalize.py`'s `RP2040Profile` shim is deprecated and slated for removal
-  in a future release; use `profile_registry` for new code.
+  (conflicts, roles, special pins), not electrical correctness. Each run
+  replaces the generated files as one complete set (or leaves them
+  untouched if it fails); there is no merge step, so do not hand-edit them.
+- **RP2350:** one profile covers both packages (RP2350A and RP2350B) and
+  does not check which one you have; `ADC0`–`ADC7` are refused as pin names
+  because they mean different pins on the two packages. Name the GPIO.
+- **Arduino output** needs a pin-number table for the MCU. ATSAMD51 has
+  none, so use `--no-arduino` there. nRF52840 values are raw Nordic pin
+  numbers: they are **wrong on boards whose Arduino core renumbers pins,
+  including the Feather nRF52840**. Every run warns about this (`W401`,
+  which stops a `--strict` run); use `--no-arduino` on such a board.
+- `normalize.py`'s `RP2040Profile` shim is deprecated; it still ships in
+  0.6.0 and will be removed before 1.0.0 (no earlier than 0.8.0). Use
+  `profile_registry` for new code.
 
 ---
 

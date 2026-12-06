@@ -35,8 +35,26 @@ them (run `ls tests/` for the full current list):
   `test_fixes_35_44.py` … `test_fixes_61_64.py`,
   `test_output_visibility.py`, `test_pin_data_fixes.py`,
   `test_reserved_names.py`, `test_p2_validation_and_outputs.py`
+- **0.6.0 data-integrity suite:** `test_v060_diagnostics.py` (severity
+  and exit-code policy, one source of truth), `test_v060_input_fidelity.py`
+  (CSV/EAGLE parsing, pin names vs pad numbers, no guessing),
+  `test_v060_conservation_determinism.py` (every connection accounted
+  for; row order, dialect and hash seed do not change the result),
+  `test_v060_transaction.py` (all-or-nothing publication, with failures
+  injected at every step), `test_v060_outputs.py` (JSON schema,
+  generated-code validity, provenance), `test_v060_frontends.py` (the
+  file watcher against real CLI runs; the Fusion ULP sources, as text
+  only - nothing here runs a ULP in Fusion) and `test_v060_packaging.py`
+  (version consistency, sdist contents, workflow hygiene).
+  `v060_support.py` holds their shared helpers.
 - **End-to-end:** `test_integration.py` (spawns the CLI as a subprocess)
-- `fixtures/` — sample input data used by the tests
+- `fixtures/` — sample input data used by the tests. Everything under
+  `fixtures/v060/` is synthetic (written by hand for a test), not an
+  export from Fusion or EAGLE.
+
+If the optional `jsonschema` package is installed
+(`pip install -e ".[dev]"`), `pinmap.json` is additionally validated with
+it; without it the tests use a small built-in validator.
 
 ## Writing Tests
 

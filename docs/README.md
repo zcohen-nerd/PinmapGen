@@ -11,7 +11,9 @@ deeper on one topic each:
 | [workflows.md](workflows.md) | Team workflows: solo, designer+firmware pairs, classrooms, version control |
 | [troubleshooting.md](troubleshooting.md) | Symptom → fix, including the exact validation messages the tool prints |
 | [faq.md](faq.md) | Short answers: supported MCUs, licensing, when to regenerate |
+| [diagnostics.md](diagnostics.md) | Exit codes, severities, every diagnostic code, the status line, how output is written and what a failed run leaves behind |
 | [output-formats.md](output-formats.md) | What each generated file contains and how to consume it |
+| [pinmap.schema.json](pinmap.schema.json) | JSON Schema for `pinmap.json` (schema version 1.x) |
 | [extending.md](extending.md) | Adding a new MCU as a TOML profile — no code required |
 | [FUSION_TEST_GUIDE.md](FUSION_TEST_GUIDE.md) | Manual test plan for the ULPs inside Fusion — the one part CI can't run |
 

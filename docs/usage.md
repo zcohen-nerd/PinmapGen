@@ -34,14 +34,26 @@ Optional:
   --no-markdown               Skip the Markdown PINOUT output
                               (pinmap.json is always written)
   --verbose, -v               Print normalization summary
-  --strict                    Exit non-zero on validation errors or
-                              dropped pins (recommended for CI)
+  --strict                    Warnings block too: exit 3 and write
+                              nothing if the run produced any WARNING
+                              (errors always block; recommended for CI)
+  --allow-errors              Debugging aid: with errors, still write the
+                              files, labelled INVALID, into
+                              <out-root>/pinmapgen-invalid/ (exit 3)
+  --allow-numeric-pins        Accept bare numbers in the pin column as
+                              logical GPIO numbers
+  --ignore-pin NAME           Leave this MCU symbol pin out (repeatable)
+  --diagnostics-file PATH     Write a JSON report of the run
   --profile-dir PATH          Additional directory with custom TOML profiles
   --reproducible              Fixed timestamps for reproducible builds
   --log-file PATH             Mirror all console output (status, warnings,
                               errors) to a file — used by the Fusion ULP
   --list-mcus                 List every available MCU profile and exit
   --version                   Print the PinmapGen version and exit
+
+Exit status:
+  0  outputs generated        1  fatal error (input/profile/output dir)
+  2  command-line usage       3  validation failed - nothing written
 
 Subcommands:
   profiles list [--profile-dir DIR]          Table of available profiles
@@ -72,11 +84,21 @@ CSV also works:
 - Headers are matched case-insensitively, and common aliases are accepted
   (`Designator` → RefDes, `Net Name` → Net, `Part` → Component).
 - Comma, semicolon (European Excel), and tab delimiters are detected
-  automatically; UTF-8 with or without BOM.
+  automatically, and an Excel `sep=;` first line is honoured. UTF-8 with
+  or without BOM; UTF-16 only with a byte-order mark. Anything else is
+  refused rather than guessed.
 - The `Pin` column must hold the chip's **logical pin name** (`GP15`,
-  `GPIO4`, `PA0`), not the physical package pad number — a bare number
-  like `2` is interpreted as GPIO 2, and the CLI warns when it makes
-  that assumption.
+  `GPIO4`, `PA0`), not the physical package pad number. A bare number
+  like `2` is an error (`E202`) unless you pass `--allow-numeric-pins`.
+- A `Pad` / `Pin Number` column may be present as well; it is recorded in
+  `pinmap.json` and never used to choose the GPIO. A file that has *only*
+  a pad column is refused (`F005`).
+- Supply, ground, USB, crystal and similar pins of the MCU symbol are
+  recognised and accounted for as non-GPIO pins; they need no special
+  handling. A symbol pin PinmapGen does not know can be excluded with
+  `--ignore-pin NAME`.
+- A damaged row (unbalanced quote, too many fields, missing net or pin
+  for the selected MCU) is an error naming the line.
 
 ### EAGLE schematic input
 
@@ -131,9 +153,10 @@ needed. It writes a temporary CSV, invokes the CLI, and opens the output
 folder.
 
 Every run also writes `pinmapgen_log.txt` into the output folder with the
-CLI's full output. If the run produced warnings, validation errors, or
-dropped pins, the ULP shows that log in a dialog instead of a plain success
-message — review it before trusting the generated files.
+CLI's full output. The ULP reads the CLI's exit code and status line: a
+clean run shows a plain success message; a run with warnings or notices
+shows the log for review; a validation failure or fatal error says that
+**no pin map was generated** and shows the log.
 
 ### Preview mode
 
@@ -240,7 +263,7 @@ jobs:
         --mcu rp2040 --mcu-ref U1 --out-root generated --strict
 ```
 
-`--strict` fails the build (exit 2) on validation errors or dropped pins.
+Errors always fail the build (exit 3); `--strict` makes warnings fail it too.
 To also catch drift in **committed** generated outputs, regenerate them
 with `--reproducible` into their committed location and then
 `git diff --exit-code -- <that path>` — the path must be tracked by git.
