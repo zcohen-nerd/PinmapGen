@@ -123,7 +123,19 @@
       "resolution": "exact"
     }
   ],
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "code": "N302",
+      "hint": "Make sure --mcu is the device at this reference designator. Component text that contains the part number (for example RP2040) lets PinmapGen check it.",
+      "mcu": "rp2040",
+      "mcu_ref": "U1",
+      "message": "The input describes U1 as 'U1' (Component column), which does not name a device PinmapGen recognizes, so the choice of profile 'rp2040' could not be checked against the schematic.",
+      "name": "mcu-identity-not-established",
+      "severity": "NOTICE",
+      "source_file": "netlist.csv",
+      "stage": "profile"
+    }
+  ],
   "differential_pairs": [],
   "generated": {
     "features": [
@@ -140,7 +152,7 @@
     "version": "0.6.0"
   },
   "generation": {
-    "id": "f6365ba94f565ac6",
+    "id": "b21f192101b64b03",
     "options": {
       "allow_errors": false,
       "allow_numeric_pins": false,
@@ -187,11 +199,21 @@
       "error": 0,
       "fatal": 0,
       "info": 0,
-      "notice": 0,
+      "notice": 1,
       "warning": 0
     },
     "differential_pairs_count": 0,
     "dropped_pins": [],
+    "mcu_identity": {
+      "evidence": [
+        {
+          "source": "Component column",
+          "text": "U1"
+        }
+      ],
+      "recognized": [],
+      "status": "not-established"
+    },
     "special_functions_long": {
       "GP26": "ADC Channel 0",
       "GP27": "ADC Channel 1",
@@ -332,7 +354,7 @@
     "name": "rp2040",
     "origin": "builtin",
     "schema_version": 1,
-    "sha256": "8c4d27db6db43a797dc7cb914fd76bf07f3e2ad7b49170c98d06d27184d5fcac"
+    "sha256": "5c220de270a135a088ab6d6a2123d6910aadfb23c1f68127a9e1959e44dc47da"
   },
   "schema_version": "1.0",
   "source": {

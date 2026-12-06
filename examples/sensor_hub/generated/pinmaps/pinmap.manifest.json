@@ -2,27 +2,27 @@
   "files": {
     "firmware/docs/PINOUT.md": {
       "format": "markdown",
-      "sha256": "4ba3d8bf5166a649a92400d135ca26ebcaf2c64935bfa47077fd189a28567929"
+      "sha256": "8257eba8f05466ee5f34b163b5f5efead63e5b942a06c44a18413cebbebf3020"
     },
     "firmware/docs/pinout.mmd": {
       "format": "mermaid",
-      "sha256": "8c59ef38f12b776f9b53c65bbb7a3f3390129a823872eb45756bc049213f2499"
+      "sha256": "157f0e51d7c8c7d8fa4f6c5226b50558a364793f676b2f338fd4e38e8fac014e"
     },
     "firmware/include/pinmap_arduino.h": {
       "format": "arduino",
-      "sha256": "8d481e2c497d4826be3b6dde3376fec2d8c80703d7ac8061dff5138d7e41949d"
+      "sha256": "226c82ccaf5d94f8d9207abf8d95e8a740d97de2f01ad8ca611edc79f803afd3"
     },
     "firmware/micropython/pinmap_micropython.py": {
       "format": "micropython",
-      "sha256": "c959e6b06d53709ffddfb902176333fd1003c1757113ecaf920db09f4c74c1ab"
+      "sha256": "d960d850cc45363470530dbc1b7c302535f7c1a6289f86e5386e2e0a76643874"
     },
     "pinmaps/pinmap.json": {
       "format": "json",
-      "sha256": "99cf7060decf61a2ca87e9ed08afdcaf81badfb673b6b3d0808982f85946153b"
+      "sha256": "ebb34902d9ee9ca06e3e48f8879a35b2de0b123afb5361c32ab3c44a9c791628"
     }
   },
   "generation": {
-    "id": "2e6031e11fbcfcf2",
+    "id": "e7d444ccfda16c87",
     "timestamp": "1970-01-01T00:00:00+00:00"
   },
   "generator": {

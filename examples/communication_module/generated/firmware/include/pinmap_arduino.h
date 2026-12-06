@@ -5,9 +5,9 @@
  * Auto-generated Arduino pinmap for RP2040
  * Generated: 1970-01-01 00:00:00 UTC
  * Generator: PinmapGen 0.6.0
- * Generation: f6365ba94f565ac6
+ * Generation: b21f192101b64b03
  * Source: netlist.csv (sha256 214be0f67fc51eee)
- * Profile: rp2040 (builtin, sha256 8c4d27db6db43a79)
+ * Profile: rp2040 (builtin, sha256 5c220de270a135a0)
  * MCU reference: U1
  *
  * This file contains pin definitions, helper structures, and macros
