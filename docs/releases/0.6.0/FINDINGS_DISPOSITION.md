@@ -1,10 +1,19 @@
 # PinmapGen 0.6.0 — Findings Disposition Register
 
 Disposition of all 47 findings of the independent audit of PinmapGen 0.5.2
-(commit `fceeb6c`), as of the 0.6.0 implementation candidate on branch
+(commit `fceeb6c`), as of the corrected 0.6.0 candidate on branch
 `sprint/0.6.0-data-integrity`. Finding identifiers and priorities are the
 audit's and are unchanged. Defects found while implementing 0.6.0 have
 their own identifiers (`R06-…`) in section 4.
+
+**Two passes.** The register was first written for the implementation
+candidate (commit `9485cac`). A corrective pass followed (commits
+`ac97bbc` to `79b20d1`, and the commit that carries this revision). All
+47 audit findings and all R06 findings were checked again against the
+corrected code. Where the corrective pass changed a disposition, the entry
+says so in a line that begins **Corrective pass:**, and section 6 lists
+every change in one table. Entries without such a line were re-checked and
+stand as first written.
 
 **Status vocabulary**
 
@@ -37,8 +46,17 @@ that carry them, on `sprint/0.6.0-data-integrity`:
 | `7f7b121` | documentation, `CHANGELOG.md`, `SECURITY.md`, packaging tests (PMG-030, 043, 046) |
 | `5240973` | regenerated examples |
 | `44fd0b1`, `d3f26e1` | contributing guide; console-encoding test extended |
+| `9485cac` | the first version of this folder (end of the implementation) |
+| `ac97bbc` | **corrective pass:** `tools/pinmapgen/` (new `identity.py`), the 13 profiles, `docs/pinmap.schema.json`, tests (PMG-003, 005, 006, 009; R06-11, 16, 18 to 22) |
+| `34e434d` | corrective pass: one test made independent of other test runs (R06-23) |
+| `3b8b2b1`, `49575b6` | corrective pass: roadmap; user documentation, changelog, migration guide |
+| `79b20d1` | corrective pass: regenerated examples |
 
 ## 1. Summary
+
+The counts are the same after the corrective pass as before it; what
+changed is the strength of three of the entries (PMG-005, PMG-009,
+PMG-043) and four of the R06 findings. Section 6 has the details.
 
 | Status | Count | Findings |
 |--------|-------|----------|
@@ -77,7 +95,7 @@ are contained (005, 006), and seven are unresolved and out of scope (010,
 | Resolution | A bare number in the pin column is an error (`E202`); on MCUs whose pins are not numbered it is `E203`. `--allow-numeric-pins` accepts numbers as logical GPIO numbers, with a notice (`N201`) and a record in `pinmap.json`. A `Pad` / `Pin Number` column is read into a separate field and never used to choose a GPIO; a file with a pad column and no pin-name column is refused (`F005`); two columns that map to the same field are refused (`F004`). |
 | Implementation | `bom_csv.py`, `mcu_profiles.py`, `profile_loader.py`, `cli.py` |
 | Evidence | `test_v060_input_fidelity.py::TestNumericPins`, `::TestCsvHeaderAndDialect`. Repro PMG-002a/b/c. |
-| Remaining | Confirm on a real Fusion export that the ULP writes pin names (owner checklist B2). |
+| Remaining | Confirm on a real Fusion export that the ULP writes pin names (owner checklist, test B1). |
 
 ### PMG-003 — Catch-all pattern turns Arduino/board labels into port pins without warning (P0)
 
@@ -88,7 +106,8 @@ are contained (005, 006), and seven are unresolved and out of scope (010,
 | Resolution | The catch-all normalisation pattern was removed from the seven profiles that had one. A name is accepted only if it is a canonical pin, an explicit alias, an explicit pattern, a declared non-GPIO pin, or a compound symbol name whose parts name exactly one pin (`N202`; more than one is `E204`). Anything else is `E201`. |
 | Implementation | `tools/pinmapgen/profiles/*.toml`, `mcu_profiles.py` (`resolve_pin`), `profile_loader.py` |
 | Evidence | `test_v060_input_fidelity.py::TestNoGuessingNormalization`, `::TestDecoratedPinNames`. Repro PMG-003a/b: exit 0 → exit 3. |
-| Remaining | Explicit board-label aliases that already existed (`D13`→`PB5` in `atmega328p`, `D5`→`PA15` in `atsamd21`) are unchanged. They are correct for the Uno and the Zero and wrong for other boards with the same chip; this belongs to the board-file decision OD-04 (0.7.0). Recorded as R06-11. |
+| Remaining | None in 0.6.0. Mapping a board label to a pin needs to know the board; that is the board-file work of 0.7.0 (OD-04). |
+| Corrective pass | The first candidate still mapped explicit board-label aliases (`D13`→`PB5` in `atmega328p`, `D5`→`PA15` in `atsamd21`, `LED1`→`P0_13` in `nrf52840`, and others), which are right for one board and wrong for others with the same chip (R06-11). They are now refused with `E205`; the message names the pin the label means on the reference board. Evidence: `test_v060_corrective.py::TestBoardLabelsAreRefused` (every label of the Uno, Mega 2560 and Zero, compared with tables written from the Arduino cores' variant files). |
 
 ### PMG-007 — A net wired to several MCU pins yields a constant that depends on row order (P1)
 
@@ -121,7 +140,8 @@ are contained (005, 006), and seven are unresolved and out of scope (010,
 | Resolution | Profiles declare the non-GPIO pins of the MCU symbol (`[[non_gpio]]`: supply, ground, exposed pad, oscillator, reference, reset, debug, USB, flash, RF, no-connect, board power). Such connections are accounted for (`kind: non_gpio`, `I201`) and are not errors; an unknown name is `E201`. The two cases can no longer be confused. `--ignore-pin NAME` excludes a named symbol pin explicitly (`N203`). |
 | Implementation | all 13 profile TOMLs, `profile_schema.py`, `profile_loader.py`, `mcu_profiles.py` |
 | Evidence | `test_v060_input_fidelity.py::TestNonGpioPins`; fixture `tests/fixtures/v060/rp2040_full_symbol.csv` (synthetic). Repro PMG-009: fails `--strict` → passes `--strict`. |
-| Remaining | **External:** the non-GPIO lists of `stm32g0`, `atmega328p` and `atmega2560`, and the Raspberry Pi Pico board-power names in `rp2040`/`rp2350`, were written without a vendor symbol or datasheet to check against. No real Fusion export was available. Owner checklist B5/B7, section G. Corrections belong to the 0.7.0 profile programme. |
+| Remaining | **External:** no real Fusion export or library symbol was available, so how the owner's symbols spell these pins is unconfirmed (owner checklist, section B). A spelling the profile does not list stops the run with `E201`; it cannot become a wrong pin. |
+| Corrective pass | The first candidate said the lists of `stm32g0`, `atmega328p`, `atmega2560` and the Pico board names were written without a source. **All 13 profiles' lists were then checked against the manufacturers' datasheets**; the documents, revisions and tables are in the verification report, section 17, and each `[[non_gpio]]` group in the profile files cites its source. Corrections made: `AGND` added to the Pico board pins (R06-20); `VDD_SPI` of the ESP32-C3 and the QSPI and USB pins of the RP2040/RP2350, which the silicon can also use as GPIOs, are now reported when connected (`I204`, R06-20). Limits: the nRF52840 list was checked against Product Specification v1.1 from a mirror, because Nordic's site refused automated access; some accepted names (`3V3`, `VCC`, `EPAD` and similar) are schematic conventions, not datasheet names, and are marked as such in the profiles. Evidence: `test_v060_corrective.py::TestNonGpioDefinitions`. The status stays "awaiting external verification" for the real-symbol check only. |
 
 ### PMG-011 — Generated set can be left mixed when one file cannot be written (P1)
 
@@ -275,7 +295,8 @@ are contained (005, 006), and seven are unresolved and out of scope (010,
 | Resolution | Added `CHANGELOG.md` (with the tag-only `v0.5.1` recorded and left in place) and `SECURITY.md` (GitHub private vulnerability reporting; no e-mail address was invented). `.gitignore` covers the new working files. |
 | Implementation | `CHANGELOG.md`, `SECURITY.md`, `.gitignore` |
 | Evidence | `test_v060_packaging.py::TestRepositoryPolicyFiles`. |
-| Remaining | **Owner actions** (repository settings, which this assignment may not change): enable private vulnerability reporting; protect `main`; decide what to do with tag `v0.5.1`. |
+| Remaining | **Owner actions** (repository settings, which this work may not change): protect `main`; decide what to do with tag `v0.5.1`. |
+| Corrective pass | The owner authorised enabling GitHub private vulnerability reporting. It was enabled on 2026-12-06 and the repository's API reports it as enabled, so `SECURITY.md` now points at something that exists. No other repository setting was changed. |
 
 ### PMG-046 — Deprecated `normalize.py` shim still shipped with a stale removal version (P4)
 
@@ -308,9 +329,9 @@ PMG-001, 007, 008, 020, 025, 030, 035, 036, 037, 038, 039.
 |---------|----------------|-------------|
 | PMG-002 | Confirm on a real Fusion export that the pin column holds names | 0.6.0 owner acceptance |
 | PMG-029 | First real run of the release workflow | the 0.6.0 release itself |
-| PMG-043 | Enable private vulnerability reporting; protect `main`; decide on tag `v0.5.1` | owner, before the 0.6.0 release |
-| PMG-009 | Check the non-GPIO lists against vendor data and real symbols | 0.6.0 owner acceptance, then 0.7.0 |
-| PMG-003 | Board-label aliases that assume one board (R06-11) | 0.7.0 (OD-04) |
+| PMG-043 | Protect `main`; decide on tag `v0.5.1` | owner, before the 0.6.0 release |
+| PMG-009 | Check the non-GPIO names against real library symbols | 0.6.0 owner acceptance, then 0.7.0 |
+| PMG-003 | Accept board labels when the board is known | 0.7.0 (OD-04) |
 | PMG-046 | Remove the `normalize.py` shim | 0.8.0 or later, before 1.0.0 |
 | PMG-012 | Remove the legacy `validation_errors` / `validation_warnings` summaries | 1.0.0-rc (OD-08) |
 | PMG-031 | Decide what of the schema is frozen | 1.0.0-rc (OD-08) |
@@ -324,7 +345,7 @@ PMG-001, 007, 008, 020, 025, 030, 035, 036, 037, 038, 039.
 
 | ID | Pri | Status | Done in 0.6.0 | Evidence | Remaining | Milestone |
 |----|-----|--------|---------------|----------|-----------|-----------|
-| PMG-006 | P1 | **Contained** | A pin with no Arduino pin number is an error (`E401`) before anything is written; `255` is never emitted. ATSAMD51, which has no pin table, therefore needs `--no-arduino`. (`emit_arduino.py`) | `test_v060_outputs.py::TestNoInventedPinValues`. Repro PMG-006. | A pin table for ATSAMD51; a table per board rather than per chip. | 0.7.0 |
+| PMG-006 | P1 | **Contained** | A pin with no Arduino pin number is an error (`E401`) before anything is written; `255` is never emitted. ATSAMD51, which has no pin table, therefore needs `--no-arduino`. (`emit_arduino.py`) | `test_v060_outputs.py::TestNoInventedPinValues`. Repro PMG-006. **Corrective pass:** the header for ATmega328P, ATmega2560 and SAMD21 now says which board its numbers belong to (Uno, Mega 2560, Zero), and the three tables were compared entry by entry with the Arduino cores' variant files (`test_v060_corrective.py::TestArduinoReferenceBoardIsStated`; verification report, section 17). | A pin table for ATSAMD51; a table per board rather than per chip. | 0.7.0 |
 | PMG-028 | P2 | **Partially resolved** | Canonical pin names of a profile must match `[A-Za-z][A-Za-z0-9_]*` (`profile_schema.py`), so a custom profile cannot put code into a generated file; `profiles check` rejects such a profile. All free text copied into comments and docstrings passes through `naming.comment_text`. | `test_v060_input_fidelity.py::TestProfilePinNameContainment`; `test_v060_outputs.py::TestHostileTextStaysInsideComments`. | The rest of the generated-code safety package (WP-4). | 0.7.0 |
 | PMG-032 | P2 | **Partially resolved** | Tests execute the generated MicroPython module against a stand-in `machine` and parse the generated header, and compare both with `pinmap.json` (one RP2040 netlist; value checks for seven MCUs). `pinmap.json` is validated against the schema for all 13 profiles. CI gained exact exit-code checks, an sdist job that runs the suite from the unpacked sdist, and schema validation with `jsonschema`. | `test_v060_outputs.py::TestFirmwareAgreesWithThePinMap`; `.github/workflows/build-test.yml`. | CI jobs that compile the header with real Arduino cores and import the module in real MicroPython; tests of profile data against a source. Local AVR/ESP32 compiles are in the verification report, section 9. | 0.7.0 |
 | PMG-033 | P2 | **Partially resolved, awaiting external verification** | The two generating ULPs decide their result dialog from the CLI's exit code and status line instead of searching the log for words; failed runs never show the success dialog or open the output folder; `PinmapGen.ulp` has a *Strict* checkbox; neither passes `--allow-errors`. | `test_v060_frontends.py::TestUlpSourcesStatic` — **checks of the source text only**. | **Not executed in Fusion** (Test F9). Fixed MCU list, custom profiles, hierarchy, clone-only setup, Windows-only: unchanged. | 0.8.0; Fusion verification before 1.0.0-rc |
@@ -335,7 +356,7 @@ PMG-001, 007, 008, 020, 025, 030, 035, 036, 037, 038, 039.
 | ID | Pri | Status | Containment in 0.6.0 | Evidence | Remaining | Milestone |
 |----|-----|--------|----------------------|----------|-----------|-----------|
 | PMG-004 | P0 | **Contained** | `ADC0`–`ADC7` are refused on RP2350 (`E205`) because they are different pins on the two packages; the profile no longer selects a package silently for them. | `test_v060_input_fidelity.py::TestRp2350Containment`. Repro PMG-004: exit 0 → exit 3. | **The profile still accepts `GP0`–`GP47` for both packages and does not know which is fitted; `GP30`–`GP47` do not exist on RP2350A.** Per-package profiles are needed. Stated in the README and the migration guide. | 0.7.0 |
-| PMG-005 | P1 | **Contained (warning only)** | Every nRF52840 run that writes an Arduino header reports `W401` (blocks under `--strict`), and the header carries the note. The README now says the numbers are wrong on the Feather nRF52840. This is the first step the audit recommended for this finding. | `test_v060_outputs.py::TestNoInventedPinValues` (asserts `W401`). | The values are still raw Nordic numbers, which are wrong on cores with a variant table. A default run still exits 0 and writes the header. **A warning is weaker containment than an error; whether that is acceptable for 0.6.0 is an owner decision** (implementation report, section 10). | 0.7.0 |
+| PMG-005 | P1 | **Contained** (refused; was "contained, warning only" in the first candidate) | **Corrective pass, by owner decision:** the Arduino header is not generated for nRF52840. A run that asks for it stops with `E402` before anything is written, in default and in `--strict` mode alike, and names the workaround (`--no-arduino`, which writes the other formats). Under `--allow-errors` the header in `pinmapgen-invalid/` contains `#error` lines and no pin constant. The warning `W401` no longer exists. The first candidate wrote the header with raw Nordic numbers, exited 0 and only warned. | `test_v060_corrective.py::TestNrfArduinoIsRefused` (9 tests); verification report, section 16, cases CP-01 to CP-03. The Feather's numbering was read from the Adafruit core's variant file to confirm that the old values were wrong there (section 17). | There is still no Arduino output for nRF52840. Correct numbers need a board definition. | 0.7.0 |
 
 ### 3.3 Outside the 0.6.0 scope, unchanged
 
@@ -345,7 +366,7 @@ is noted.
 | ID | Pri | Title (short) | Status | Note | Milestone |
 |----|-----|---------------|--------|------|-----------|
 | PMG-010 | P1 | Capability model cannot detect wrong-bus assignments | Unresolved | — | 0.7.0 |
-| PMG-013 | P1 | `stm32g0` profile contradicts the chip | Unresolved | Removing the catch-all pattern did not correct profile data. | 0.7.0 |
+| PMG-013 | P1 | `stm32g0` profile contradicts the chip | Unresolved | Removing the catch-all pattern did not correct profile data. **Corrective pass:** one item of this finding was corrected because it mapped a name to a wrong pin: the alias `BOOT1`→`PB2` and the "BOOT1" flag on PB2 are gone, and `BOOT1` is refused with an explanation (R06-21). The swapped SPI roles, the missing capabilities and the pin list are unchanged. | 0.7.0 |
 | PMG-014 | P1 | `stm32f411` profile grants functions the chip lacks | Unresolved | — | 0.7.0 |
 | PMG-015 | P1 | `stm32h743` profile errors | Unresolved | — | 0.7.0 |
 | PMG-016 | P1 | Net names become unprefixed global macros | Unresolved | Reserved-word and collision renames are now reported (`N301`) and recorded in `identifiers`; the scheme itself is OD-06. | 0.7.0 |
@@ -357,16 +378,18 @@ is noted.
 | PMG-023 | P2 | `ADC_READ_VOLTAGE` assumes a reference voltage | Unresolved | — | 0.7.0 |
 | PMG-024 | P2 | MicroPython helpers not valid on every port; module emitted for AVR | Unresolved | A MicroPython module for AVR now reports `W402`. | 0.7.0 |
 | PMG-026 | P2 | ESP32 profiles omit flash/PSRAM, USB, ADC2 limits | Unresolved | A pin the ESP32 profile omits (for example flash pin `GPIO6`) now stops the run with `E201`; in 0.5.2 it was dropped and the run exited 0. | 0.7.0 |
-| PMG-027 | P2 | SAMD profile errors | Unresolved | — | 0.7.0 |
+| PMG-027 | P2 | SAMD profile errors | Unresolved | **Corrective pass:** the Feather-M4-only `SDA`/`SCL` aliases in `atsamd51` and the Zero-only ones in `atsamd21` are now refused with `E205`. The package mix-up, the SERCOM capabilities, the ADC inputs and CAN are unchanged. | 0.7.0 |
 | PMG-034 | P2 | Licence does not cover generated files | Unresolved | Owner decision OD-09; no licence text was changed. | 1.0.0 |
-| PMG-041 | P3 | Minor profile data gaps (AVR, nRF52840) | Unresolved | — | 0.7.0 |
+| PMG-041 | P3 | Minor profile data gaps (AVR, nRF52840) | Unresolved | **Corrective pass:** the nRF52840 aliases `LED1`/`LED2` (development-kit values under a Feather comment) are now refused with `E205`. On `atmega2560`, `D0`–`D13` and `A0`–`A15` are refused with an explanation; `D14`–`D53` were never aliases and are refused as unknown names (`E201`). ADC6/ADC7, the JTAG flags and the crystal flags are unchanged. | 0.7.0 |
 | PMG-042 | P3 | Non-ASCII net names collapse to generic identifiers | Unresolved | The original name is kept in `pins` and `identifiers`. | 1.x |
 | PMG-045 | P4 | Mermaid node id collides with the hub for a net named `MCU` | Unresolved | — | 0.7.0 |
 
 ## 4. Defects found during the 0.6.0 work
 
-These are not audit findings. Each was found while implementing or during
-the final self-review, and each fixed item has a permanent test.
+These are not audit findings. R06-01 to R06-17 were found while
+implementing or during the self-review of the first candidate; R06-18 to
+R06-23 were found during the corrective pass. Each fixed item has a
+permanent test.
 
 | ID | Found | Defect | Present in 0.5.2? | Status | Evidence |
 |----|-------|--------|-------------------|--------|----------|
@@ -380,13 +403,19 @@ the final self-review, and each fixed item has a permanent test.
 | R06-08 | Self-review | `--log-file` or `--diagnostics-file` could name a generated file and replace it, leaving a set that looked complete. | Yes (`--log-file`) | **Fixed** — refused as a usage error before anything is opened. | `test_v060_transaction.py::TestReportPathsCannotClobberOutputs` |
 | R06-09 | Self-review | The ULPs read the *first* `PINMAPGEN-STATUS:` text in the log; a net name echoed in a message could have been taken for the status line. | New code | **Changed** — the ULPs search from the end (`strrstr`). **Not executed in Fusion.** | `test_v060_frontends.py::TestUlpSourcesStatic` (static) |
 | R06-10 | Implementation | Tests that ran the CLI in-process leaked a `--profile-dir` into later tests. | Test code | **Fixed** in the test helper. | full suite passes in one process |
-| R06-11 | Self-review | Board-label aliases (`D13`, `A0` in `atmega328p`; `D5` in `atsamd21`) assume one board (Uno, Zero). On another board with the same chip they resolve to the wrong pin, without a warning. | Yes | **Open** — explicit, documented aliases, not guesses; needs the board-file decision OD-04. | — |
-| R06-12 | Self-review | `pinmapgen-invalid/` from an `--allow-errors` run is not removed by a later successful run. | New code | **Open, by design** — PinmapGen never deletes a directory; the files cannot be built. Documented. | — |
-| R06-13 | Verification | `ruff check tools tests` reports 97 findings against the project's configuration (16 at 0.5.2). | — | **Open** — style rules, none affecting behaviour; 35 are `EM101` on `raise collector.fatal("F0xx", ...)`, where the string is a diagnostic code, not a message. CI does not run `ruff`. | verification report, section 3 |
+| R06-11 | Self-review | Board-label aliases (`D13`, `A0` in `atmega328p`; `D5` in `atsamd21`) assume one board (Uno, Zero). On another board with the same chip they resolve to the wrong pin, without a warning. | Yes | **Fixed in the corrective pass** (owner decision: refuse unless the board is established; 0.6.0 has no way to establish a board). The labels are refused with `E205`, which names the pin the label means on the reference board, in five profiles: `atmega328p`, `atmega2560`, `atsamd21`, `atsamd51`, `nrf52840`. Aliases that name a function of the silicon (for example `SCK` on ATmega328P, `SWDIO` on STM32) remain. The Arduino header for AVR and SAMD21 now states its reference board. | `test_v060_corrective.py::TestBoardLabelsAreRefused`, `::TestArduinoReferenceBoardIsStated`; verification report, section 16, CP-04 and CP-05 |
+| R06-12 | Self-review | `pinmapgen-invalid/` from an `--allow-errors` run is not removed by a later successful run. | New code | **Kept by design; policy written down in the corrective pass** (owner decision: retention approved, subject to clear identification and isolation). PinmapGen still never deletes the folder. What identifies its contents: the folder name; an INVALID banner, `#error` and a raising import in the files; `"valid": false` in its `pinmap.json`; its own manifest. New: a later successful run prints one line saying the folder still holds artifacts of an earlier failed run and is not part of the result. The policy and when to delete the folder are in `docs/diagnostics.md`. | `test_v060_corrective.py::TestRetainedInvalidArtifacts` (4 tests) |
+| R06-13 | Verification | `ruff check tools tests` reports 97 findings against the project's configuration (16 at 0.5.2). | — | **Classified in the corrective pass; broad cleanup deferred by owner decision.** 94 findings remain (97 before; the corrective pass added none). Every finding was put into a class and the classes that can hide a defect were read site by site: no unused import or variable, no missing comma between strings (all 11 `ISC004` sites are one sentence split over two lines on purpose), no leaked resource. **No finding that affects behaviour was found**, so nothing substantive was left to fix. The lint configuration was not changed and no automatic fixer was used. CI does not run `ruff`. | verification report, section 18 |
 | R06-14 | Verification | The sdist did not contain `.gitignore`, which one packaging test reads, so the suite failed when run from an unpacked sdist (1 error of 666). The manifest test did not look at top-level files named by tests. | New in this branch | **Fixed** — `MANIFEST.in`; the manifest test now also checks every top-level file a test reads. | `test_v060_packaging.py::TestSdistManifest`; suite run from the sdist |
 | R06-15 | Verification | No test would have noticed if the identifier module stopped sorting: for nets whose names collide (`SPI`, `SPI_PIN`, `SPI-PIN`), the `_2` / `_3` suffixes would then depend on the hash seed. The code was correct; the test was missing (found by a mutation check). | Test gap, also in 0.5.2 | **Fixed** — test added. | `test_v060_conservation_determinism.py::TestIdenticalInputGivesIdenticalBytes` |
-| R06-16 | Self-review | The part at `--mcu-ref` is not checked against `--mcu`: the `Component` column is free text and is not compared. A profile of the wrong chip in the same family can give a run that succeeds. | Yes | **Open** — a notice when the component text names a different known MCU could be added with the 0.7.0 profile work. | verification report, section 7 |
+| R06-16 | Self-review | The part at `--mcu-ref` is not checked against `--mcu`: the `Component` column is free text and is not compared. A profile of the wrong chip in the same family can give a run that succeeds. | Yes | **Fixed in the corrective pass, as far as the input carries evidence** (owner decision: detect wherever reliable source metadata permits). The part text of the selected reference (CSV `Component` column; EAGLE device set, device and value) is searched for known part numbers. Another device or family: `E303`, the run stops. Evidence that does not settle it (a same-family part with no profile, rows that disagree): `W307`. No usable text, or a custom profile: `N302`, and the result is recorded as `not-established`, never as verified. A match: `I203`. The result and the evidence are in `metadata.mcu_identity` of `pinmap.json`. **Limits:** a match confirms the part number, not the package or variant; a schematic whose part text names no device cannot be checked (the three bundled examples are like that). There is no option that overrides `E303`. | `test_v060_corrective.py::TestMcuIdentityRecognition` (11), `::TestMcuIdentityOnTheCli` (9); verification report, section 16, CP-06 to CP-08 |
 | R06-17 | Verification | The console-encoding test ran four encodings (cp437, ASCII, cp1252, UTF-8), not the code pages the audit had named for PMG-025. | Test gap, new | **Fixed** — the test also runs cp850, cp932, cp936 and cp949. | `test_v060_diagnostics.py::TestConsoleEncoding` |
+| R06-18 | Corrective pass | `--ignore-pin GP5` left a real, connected GPIO out of the pin map; the run exited 0, also under `--strict`, with only a notice. The option was meant for symbol pins that are not MCU signals. | New in the first 0.6.0 candidate | **Fixed** — only a name the profile does not recognise can be ignored. A GPIO in any spelling, a bare number or a refused label gives `E206` and the connection is handled as if the option were absent. | `test_v060_corrective.py::TestIgnorePin`; verification report, section 16, CP-09 |
+| R06-19 | Corrective pass | An `--ignore-pin` name that matched nothing was silent (a typing error in the option went unnoticed); `*` and `?` were taken as literal names; an ignored connection appeared only as one notice and in `pinmap.json`. | New in the first 0.6.0 candidate | **Fixed** — `N204` for a name that matched nothing; a wildcard or empty name is a usage error (exit 2); every run with ignored connections ends with a line that counts them, and `PINOUT.md` lists them. Matching is on the whole name, case-insensitive. | `test_v060_corrective.py::TestIgnorePin` |
+| R06-20 | Corrective pass (vendor check) | Non-GPIO lists: `AGND` of the Pico boards was missing (a Pico symbol would have failed with `E201`). Pins the silicon can also use as GPIOs were listed as plain non-GPIO pins with no sign of that: QSPI pins of the RP2040 and RP2350, USB pins of the RP2350, `VDD_SPI`/GPIO11 of the ESP32-C3. | New in the first 0.6.0 candidate (the lists are new in 0.6.0) | **Fixed** — `AGND` added; a connection to one of those pins is reported (`I204`) with the reason it cannot be mapped. Mapping them as GPIOs is 0.7.0 work. | `test_v060_corrective.py::TestNonGpioDefinitions` |
+| R06-21 | Corrective pass (vendor check) | `stm32g0`: the alias `BOOT1` mapped to `PB2`. On the STM32G0, nBOOT1 is an option bit, not a pin (ST DS12232 Rev 5, Table 12), so the name was mapped to an unrelated GPIO. Part of PMG-013. | Yes | **Fixed** — alias and the PB2 "BOOT1" flag removed; `BOOT1` is refused with `E205` and the explanation. | `test_v060_corrective.py::TestBoardLabelsAreRefused`; verification report, section 16, CP-10 |
+| R06-22 | Corrective pass | The Mermaid diagram listed the pins of a multi-pin net in text order (`GP10, GP2, GP3`) while every other output used natural order (`GP2, GP3, GP10`). Nothing was lost; index 1 of the constant did not correspond to the first pin shown. | New in the first 0.6.0 candidate | **Fixed** — same order everywhere. | `test_v060_corrective.py::TestMultiPinNets` |
+| R06-23 | Corrective verification | A test from 0.5.2 wrote a file with a fixed name inside the checkout. Four suite runs started from one checkout at the same time collided on it (one error on Python 3.14, a Windows sharing violation). Not a product defect. | Test code, yes | **Fixed** — the test uses its own temporary directory (commit `34e434d`). | suite passes on four Python versions, each from its own export |
 
 ## 5. What "verified" does not cover
 
@@ -395,6 +424,47 @@ the final self-review, and each fixed item has a permanent test.
 - No real Fusion export: every fixture is synthetic or hand-written.
 - No hardware and no MicroPython runtime. Generated Arduino headers were
   compiled only for AVR and ESP32 cores (verification report, section 9).
-- Vendor data: the non-GPIO lists named under PMG-009.
-- GitHub: the release workflow (PMG-029) and the extended CI jobs were
-  checked locally but have not run on GitHub.
+- Real library symbols: the non-GPIO names were checked against the
+  manufacturers' datasheets in the corrective pass, not against the
+  symbols in the owner's Fusion libraries (PMG-009).
+- The MCU identity check (R06-16) was tested with part texts written for
+  the tests. What Fusion's export actually writes in the `Component`
+  column for a real part is unconfirmed.
+- GitHub: the release workflow (PMG-029) has not been executed; running
+  it would publish a release. The CI workflows ran on the draft pull
+  request; their results are in the verification report, section 20.
+
+## 6. What the corrective pass changed in this register
+
+Every one of the 47 audit findings and the 17 earlier R06 findings was
+checked again against the corrected code. The entries not listed here did
+not change.
+
+| Finding | First candidate (`9485cac`) | Corrected candidate | Why |
+|---------|-----------------------------|---------------------|-----|
+| PMG-003 | Resolved, verified; board-label aliases left open as R06-11 | Resolved, verified; no board label is mapped | Owner decision: refuse ambiguous board aliases |
+| PMG-005 | Contained by a warning (`W401`); default run exited 0 and wrote the header | Contained by refusal (`E402`); nothing is written | Owner decision: reject known-invalid output |
+| PMG-006 | Contained | Contained; headers name their reference board; tables checked against the cores | Follows from PMG-005 and R06-11 |
+| PMG-009 | Awaiting external verification: three lists and the Pico names unverified | Awaiting external verification for real symbols only; all 13 lists checked against vendor documents, two corrections | Owner decision: verify independently against authoritative sources |
+| PMG-013 | Unresolved | Unresolved, except the `BOOT1` alias (R06-21) | Found by the vendor check; it mapped a name to a wrong pin |
+| PMG-027 | Unresolved | Unresolved, except the board-level `SDA`/`SCL` aliases | Covered by the board-label decision |
+| PMG-041 | Unresolved | Unresolved, except the nRF52840 `LED1`/`LED2` aliases | Covered by the board-label decision |
+| PMG-043 | Partially resolved; private vulnerability reporting was an owner action | Partially resolved; private vulnerability reporting enabled and verified | Owner authorisation |
+| R06-11 | Open | Fixed | as PMG-003 |
+| R06-12 | Open, by design | Kept by design; policy documented; later runs mention the folder | Owner decision: retention approved with identification and isolation |
+| R06-13 | Open (97 lint findings) | Classified; 94 remain, none substantive; cleanup deferred | Owner decision: defer broad cleanup, correct substantive issues |
+| R06-16 | Open | Fixed where the input carries evidence | Owner decision: detect mismatches wherever reliable metadata permits |
+| R06-18 to R06-23 | — | New; all fixed | Found during the corrective pass |
+
+Re-checked and unchanged (39 audit findings, 13 R06 findings): PMG-001,
+002, 004, 007, 008, 010, 011, 012, 014 to 026, 028 to 040, 042, 044 to
+047; R06-01 to R06-10, R06-14, R06-15, R06-17.
+
+What "re-checked" means here. For a finding marked resolved, partially
+resolved or contained: the tests named in its entry pass on the corrected
+tree, and where the audit had a reproduction it was run again and gives
+the result the first candidate gave (verification report, section 15).
+For a finding marked unresolved: the changes of the corrective pass were
+read against the audit's description of it, and the entry was amended
+where a change touches it (PMG-013, 027, 041). An unresolved finding was
+not re-tested for whether it still occurs.
