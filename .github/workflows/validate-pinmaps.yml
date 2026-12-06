@@ -57,16 +57,22 @@ jobs:
             --strict
         done
 
-        if ! git diff --exit-code -- examples/; then
+        # `git status` rather than `git diff` alone: a file the generator
+        # now writes but that was never committed (or a failure marker)
+        # is untracked, and `git diff` does not see untracked files.
+        git diff -- examples/
+        changed="$(git status --porcelain --untracked-files=all -- examples/)"
+        if [ -n "$changed" ]; then
+          echo "$changed"
           echo ""
           echo "❌ Committed example outputs are out of date with the emitters!"
           echo "💡 Regenerate them locally with:"
           echo "   for e in simple_led sensor_hub communication_module; do"
           echo "     python -m tools.pinmapgen.cli --csv examples/\$e/netlist.csv \\"
           echo "       --mcu rp2040 --mcu-ref U1 --out-root examples/\$e/generated \\"
-          echo "       --mermaid --reproducible"
+          echo "       --mermaid --reproducible --strict"
           echo "   done"
-          echo "   then commit the changes."
+          echo "   then commit the changes (including any new files)."
           exit 1
         fi
         echo "✅ Example outputs match the current emitters."
@@ -105,6 +111,7 @@ jobs:
           "firmware/include/pinmap_arduino.h"
           "firmware/docs/PINOUT.md"
           "firmware/docs/pinout.mmd"
+          "pinmaps/pinmap.manifest.json"
         )
         
         for file in "${required_files[@]}"; do
@@ -123,11 +130,20 @@ jobs:
         with open('pinmaps/pinmap.json', 'r') as f:
             data = json.load(f)
 
-        required_keys = ['mcu', 'pins', 'differential_pairs', 'metadata']
-        for key in required_keys:
+        # The required top-level keys come from the published contract, so
+        # this list cannot drift from docs/pinmap.schema.json.
+        with open('docs/pinmap.schema.json', 'r') as f:
+            schema = json.load(f)
+        for key in schema['required']:
             assert key in data, f'Missing key: {key}'
+        assert data['generation']['valid'] is True, 'pin map is not marked valid'
 
-        print('JSON structure is valid')
+        with open('pinmaps/pinmap.manifest.json', 'r') as f:
+            manifest = json.load(f)
+        assert manifest['generation']['id'] == data['generation']['id'], \
+            'manifest and pinmap.json are from different generations'
+
+        print(f'JSON structure is valid ({len(schema["required"])} required keys)')
         PYEOF
 
         # Check that generated files contain expected content

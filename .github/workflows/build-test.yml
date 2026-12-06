@@ -169,6 +169,63 @@ jobs:
         pinmapgen --csv "$GITHUB_WORKSPACE/examples/simple_led/netlist.csv" \
           --mcu rp2040 --mcu-ref U1 --out-root wheel_smoke --strict
 
+  # The source distribution must be able to run its own test suite, and
+  # pinmap.json must satisfy docs/pinmap.schema.json under an independent
+  # validator. `build` and `jsonschema` are development-only tools: the
+  # package stays standard-library-only, and the matrix above runs without
+  # them (there, the schema is checked by the validator in the tests).
+  sdist:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.11'
+
+    - name: Build sdist and wheel
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install build jsonschema
+        python -m build
+        ls -l dist/
+
+    - name: Run the test suite from the unpacked sdist
+      run: |
+        mkdir "$RUNNER_TEMP/sdist"
+        tar -xzf dist/pinmapgen-*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+        cd "$RUNNER_TEMP/sdist"
+        python -m unittest discover -s tests
+
+    - name: pinmap.json conforms to the schema (jsonschema)
+      run: |
+        # With jsonschema installed, every schema check in these classes is
+        # made twice (the tests' own validator and jsonschema), and the
+        # schema-file check must run, not skip.
+        python -c "import importlib.metadata as m; print('jsonschema', m.version('jsonschema'))"
+        log="$RUNNER_TEMP/schema.log"
+        python -m unittest -v tests.test_v060_outputs.TestSchemaFile tests.test_v060_outputs.TestPinmapJsonContract > "$log" 2>&1 || { cat "$log"; exit 1; }
+        cat "$RUNNER_TEMP/schema.log"
+        if grep -q "skipped" "$RUNNER_TEMP/schema.log"; then
+          echo "FAIL: the jsonschema test was skipped"
+          exit 1
+        fi
+
+    - name: Installed wheel reports the project version
+      run: |
+        python -m pip install dist/pinmapgen-*.whl
+        cd "$RUNNER_TEMP"
+        expected="$(python -c "import tomllib, sys; print(tomllib.load(open(sys.argv[1], 'rb'))['project']['version'])" "$GITHUB_WORKSPACE/pyproject.toml")"
+        actual="$(pinmapgen --version)"
+        echo "pyproject: $expected / installed: $actual"
+        case "$actual" in
+          *"$expected"*) ;;
+          *) echo "FAIL: version mismatch"; exit 1 ;;
+        esac
+
   # Separate job for more intensive validation
   validate-comprehensive:
     runs-on: ubuntu-latest
@@ -200,28 +257,57 @@ jobs:
           --mcu-ref u1 \
           --out-root test_u1_lower
 
-        # Negative: a reference that isn't in the netlist must fail clearly
-        if python -m tools.pinmapgen.cli \
-          --csv hardware/exports/sample_netlist.csv \
-          --mcu rp2040 \
-          --mcu-ref IC9 \
-          --out-root test_missing; then
-          echo "Expected failure for missing refdes IC9"
-          exit 1
-        else
-          echo "Correctly rejected missing refdes"
-        fi
-        
-    - name: Test error handling
+        # Negative cases are checked by exact exit code in the next step.
+
+    - name: Failure semantics (exit codes 1, 2 and 3)
       run: |
-        # Test with non-existent file (should fail gracefully)
-        if python -m tools.pinmapgen.cli --csv nonexistent.csv --mcu rp2040 --mcu-ref U1 --out-root test_error; then
-          echo "❌ Should have failed with non-existent file"
-          exit 1
-        else
-          echo "✅ Correctly handled non-existent file"
-        fi
-        
+        # 0 generated, 1 fatal, 2 command-line usage, 3 validation failed.
+        # "It failed somehow" is not enough: a script must be able to tell
+        # a blocked pin map from a broken command line.
+        expect() {
+          want="$1"; what="$2"; shift 2
+          set +e
+          "$@"
+          got=$?
+          set -e
+          if [ "$got" -ne "$want" ]; then
+            echo "FAIL: $what: expected exit $want, got $got"
+            exit 1
+          fi
+          echo "ok: $what (exit $got)"
+        }
+        gen() { python -m tools.pinmapgen.cli --mcu rp2040 --mcu-ref U1 "$@"; }
+
+        header="Net,Pin,Component,RefDes"
+        { echo "$header"; echo "LED,GP5,RP2040,U1"; echo "BAD,ZZ9,RP2040,U1"; } > unknown_pin.csv
+        { echo "$header"; echo "LED,5,RP2040,U1"; } > numeric_pin.csv
+        { echo "$header"; echo "EN,GP5,RP2040,U1"; echo "EN,GP6,RP2040,U1"; } > warning.csv
+        sample=hardware/exports/sample_netlist.csv
+
+        expect 1 "missing input file" gen --csv nonexistent.csv --out-root neg_missing_file
+        expect 1 "reference designator not in the netlist" python -m tools.pinmapgen.cli --csv "$sample" --mcu rp2040 --mcu-ref IC9 --out-root neg_missing_ref
+        expect 3 "unknown pin blocks the run" gen --csv unknown_pin.csv --out-root neg_unknown
+        expect 3 "bare numeric pin is refused by default" gen --csv numeric_pin.csv --out-root neg_numeric
+        expect 0 "bare numeric pin with the explicit opt-in" gen --csv numeric_pin.csv --out-root pos_numeric --allow-numeric-pins
+        expect 0 "a warning does not block by default" gen --csv warning.csv --out-root pos_warning
+        expect 3 "a warning blocks under --strict" gen --csv warning.csv --out-root neg_strict --strict
+        expect 3 "--allow-errors still exits 3" gen --csv unknown_pin.csv --out-root neg_allow --allow-errors
+        expect 2 "--strict with --allow-errors is a usage error" gen --csv unknown_pin.csv --out-root neg_usage --strict --allow-errors
+
+        # A blocked or failed run publishes nothing ...
+        for dir in neg_missing_file neg_missing_ref neg_unknown neg_numeric neg_strict neg_usage; do
+          if [ -e "$dir/pinmaps/pinmap.json" ] || [ -e "$dir/firmware" ]; then
+            echo "FAIL: $dir contains output files after a failed run"
+            exit 1
+          fi
+        done
+        # ... and --allow-errors writes only to the INVALID area.
+        test -f neg_allow/pinmapgen-invalid/pinmaps/pinmap.json
+        test ! -e neg_allow/pinmaps/pinmap.json
+        test ! -e neg_allow/firmware
+        grep -q "INVALID" neg_allow/pinmapgen-invalid/firmware/include/pinmap_arduino.h
+        echo "ok: failed runs published nothing"
+
     - name: Performance test
       run: |
         # Time the generation process
