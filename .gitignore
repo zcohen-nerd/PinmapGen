@@ -29,3 +29,11 @@ firmware/include/pinmap_arduino.h
 firmware/micropython/pinmap_micropython.py
 firmware/docs/PINOUT.md
 firmware/docs/pinout.mmd
+pinmaps/pinmap.manifest.json
+pinmaps/LAST_RUN_FAILED.txt
+
+# PinmapGen working files (0.6.0+): lock, staging area, and the
+# directory --allow-errors writes INVALID artifacts to.
+.pinmapgen.lock
+.pinmapgen-txn/
+pinmapgen-invalid/
