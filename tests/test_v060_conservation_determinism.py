@@ -196,7 +196,7 @@ class TestEveryConnectionIsAccountedFor(TempDirTestCase):
         self.assertEqual(data["pins"], {"LED": ["GP5"]})
         self.assertEqual(data["identifiers"], {"LED": "LED"})
         self.assertEqual(
-            [d["code"] for d in data["diagnostics"]], ["I202"],
+            sorted(d["code"] for d in data["diagnostics"]), ["I202", "I203"],
         )
 
     def test_designator_must_match_exactly(self):

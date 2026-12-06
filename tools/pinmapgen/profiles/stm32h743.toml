@@ -244,9 +244,19 @@ pins = { ch0 = "PA4", ch1 = "PA5" }
 # ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
 # Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
 # A connection to one of these is accounted for (kind "non_gpio" in
-# pinmap.json) instead of being reported as an unknown pin. Only dedicated
-# pins belong here; a multifunction pin that can be a GPIO must not be listed.
-# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_ST_STM32H7/STM32H743VITx
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: ST DS12110 Rev 11
+# (STM32H742xI/G, STM32H743xI/G, January 2026), pin/ball definition table:
+# VDD, VDDA, VBAT, VCAP, VSS, VSSA, VREF+ (type S), NRST, and BOOT0 (type B,
+# dedicated BOOT0 pin) are dedicated pins. (convention): GND, the exposed-
+# pad names, VDD<n>, VCAP<n>, VSS<n>. First taken from the KiCad symbol
+# MCU_ST_STM32H7/STM32H743VITx.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
 
 [[non_gpio]]
 category = "supply"

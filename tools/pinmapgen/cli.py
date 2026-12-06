@@ -46,6 +46,7 @@ from .diagnostics import (
     Severity,
     render,
 )
+from .identity import check_identity
 from .mcu_profiles import apply_diagnostics
 from .naming import identifier_map
 from .profile_registry import ProfileCollisionError, registry
@@ -282,8 +283,10 @@ Exit status:
         metavar="NAME",
         help=(
             "Exclude this MCU symbol pin from the pin map (repeatable). "
-            "Use it for a pin PinmapGen does not recognise and that is "
-            "not a signal you need in firmware. Every use is recorded."
+            "NAME is one whole pin name; there are no wildcards. Only a "
+            "pin PinmapGen does not recognise can be excluded: a request "
+            "to leave out a GPIO is refused with an error. Every use is "
+            "recorded and counted in the summary."
         ),
     )
     parser.add_argument(
@@ -337,6 +340,14 @@ Exit status:
         parser.error("--mcu is required")
     if not args.mcu_ref:
         parser.error("--mcu-ref is required")
+    for name in args.ignore_pin:
+        if not name.strip():
+            parser.error("--ignore-pin needs a pin name")
+        if any(ch in name for ch in "*?"):
+            parser.error(
+                f"--ignore-pin {name}: wildcards are not supported; give "
+                "each pin name in full with its own --ignore-pin"
+            )
 
     return args
 
@@ -469,6 +480,11 @@ class _Run:
             f"Found {len(connections)} connection(s) on {args.mcu_ref}"
         )
 
+        # Does the input agree that this part is the profile's device?
+        mcu_identity = check_identity(
+            key, args.mcu_ref, connections, collector,
+        )
+
         self._say(f"Normalizing pins for {args.mcu}")
         canonical = profile.create_canonical_pinmap(
             connections=connections,
@@ -476,6 +492,7 @@ class _Run:
             allow_numeric_pins=args.allow_numeric_pins,
             ignore_pins=tuple(args.ignore_pin),
         )
+        canonical["metadata"]["mcu_identity"] = mcu_identity
         # Record the MCU reference designator so it appears in pinmap.json
         # and role metadata instead of "UNKNOWN".
         canonical["mcu_ref"] = args.mcu_ref
@@ -703,6 +720,18 @@ def _finish(run: _Run) -> int:
 
     _print_diagnostics(collector, args.verbose)
     summary = collector.summary()
+    accounting = (
+        (run.canonical or {}).get("metadata", {}).get("accounting", {})
+    )
+    if accounting.get("ignored"):
+        # Said on every run, whatever the diagnostic cap hid: the pin map
+        # is smaller than the schematic because the user asked for it.
+        print(
+            f"Left out at your request (--ignore-pin): "
+            f"{accounting['ignored']} connection(s) - listed as N203 "
+            "above and as kind 'ignored' in pinmap.json.",
+            file=sys.stderr,
+        )
     stale = existing_outputs(args.out_root)
     prefix = "\n" if args.verbose else ""
     # F014: publication failed AND the rollback failed, so "the old files
@@ -721,6 +750,15 @@ def _finish(run: _Run) -> int:
             print("\nPinmap generation completed successfully!")
         else:
             print("Pinmap files generated successfully")
+        if existing_outputs(args.out_root / INVALID_DIR):
+            # Kept on purpose (nothing is deleted automatically), so say
+            # that they are an earlier run's and not this result.
+            print(
+                f"Note: {args.out_root / INVALID_DIR} still holds INVALID "
+                "artifacts from an earlier --allow-errors run. They are "
+                "not part of this result; delete that folder when you no "
+                "longer need it."
+            )
     else:
         if run.outputs == "invalid-artifacts":
             print(

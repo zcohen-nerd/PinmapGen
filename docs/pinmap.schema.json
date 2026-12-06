@@ -148,6 +148,32 @@
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
+        "mcu_identity": {
+          "description": "How the text the input carries about the selected part (CSV Component column; EAGLE part deviceset and value) relates to the profile. \"matched\": the text names the profile's device. \"mismatch\": it names a different device (diagnostic E303; the run fails). \"uncertain\": it names a related device without a profile, or several devices (W307). \"not-established\": there is no such text or it contains no recognized part number (N302) - this is not evidence that the profile is right.",
+          "type": "object",
+          "required": ["status", "evidence", "recognized"],
+          "properties": {
+            "status": {
+              "enum": ["matched", "mismatch", "uncertain", "not-established"]
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["source", "text"],
+                "properties": {
+                  "source": { "type": "string" },
+                  "text": { "type": "string" }
+                }
+              }
+            },
+            "recognized": {
+              "description": "Part numbers found in the evidence, upper case.",
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
         "validation_errors": {
           "description": "Legacy summary (messages of ERROR diagnostics other than rejected pins). Use diagnostics instead.",
           "type": "array",

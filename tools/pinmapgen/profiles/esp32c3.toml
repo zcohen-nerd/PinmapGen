@@ -125,14 +125,30 @@ pins = { dp = "GPIO19", dm = "GPIO18" }
 # ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
 # Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
 # A connection to one of these is accounted for (kind "non_gpio" in
-# pinmap.json) instead of being reported as an unknown pin. Only dedicated
-# pins belong here; a multifunction pin that can be a GPIO must not be listed.
-# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_Espressif/ESP32-C3 and RF_Module/ESP32-C3-WROOM-02
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: Espressif ESP32-C3
+# Series Datasheet v2.5, Table 2-1 Pin Overview (VDDA, VDD3P3, VDD3P3_RTC,
+# VDD3P3_CPU, VDD_SPI, CHIP_EN, LNA_IN, XTAL_P, XTAL_N); ESP32-C3-MINI-1
+# Datasheet v2.2, pin definitions (3V3, EN, NC, GND). VDD_SPI is also GPIO11
+# (same table, pin 18) and is marked gpio_capable below. (convention): the
+# exposed-pad names, N/C, N.C., DNC, NC<n>, VDDA<n>, GND<n>.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
 
 [[non_gpio]]
 category = "supply"
-names = ["3V3", "VDDA", "VDD3P3", "VDD3P3_RTC", "VDD3P3_CPU", "VDD_SPI"]
+names = ["3V3", "VDDA", "VDD3P3", "VDD3P3_RTC", "VDD3P3_CPU"]
 patterns = ["VDDA_?\\d+"]
+
+[[non_gpio]]
+category = "supply"
+names = ["VDD_SPI"]
+description = "Flash supply output by default; the same pin is GPIO11"
+gpio_capable = "VDD_SPI is the flash supply by default; the ESP32-C3 can reconfigure the same pin as GPIO11 when an off-package flash has its own supply. This profile does not define GPIO11, so that use cannot be mapped."
 
 [[non_gpio]]
 category = "ground"

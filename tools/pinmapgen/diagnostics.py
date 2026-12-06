@@ -83,9 +83,12 @@ CODES: dict[str, tuple[str, Severity]] = {
     "E203": ("pin-numeric-unsupported", Severity.ERROR),
     "E204": ("pin-decorated-ambiguous", Severity.ERROR),
     "E205": ("pin-name-rejected", Severity.ERROR),
+    "E206": ("ignore-pin-refused", Severity.ERROR),
     "E301": ("pin-conflict", Severity.ERROR),
     "E302": ("no-signal-pins", Severity.ERROR),
+    "E303": ("mcu-identity-mismatch", Severity.ERROR),
     "E401": ("output-unrepresentable", Severity.ERROR),
+    "E402": ("arduino-numbering-unavailable", Severity.ERROR),
     # -- WARNING -------------------------------------------------------
     "W301": ("pin-advisory", Severity.WARNING),
     "W302": ("capability-mismatch", Severity.WARNING),
@@ -93,7 +96,7 @@ CODES: dict[str, tuple[str, Severity]] = {
     "W304": ("output-role-on-input-only-pin", Severity.WARNING),
     "W305": ("multi-pin-net", Severity.WARNING),
     "W306": ("lonely-differential-half", Severity.WARNING),
-    "W401": ("arduino-numbering-core-specific", Severity.WARNING),
+    "W307": ("mcu-identity-uncertain", Severity.WARNING),
     "W402": ("micropython-port-missing", Severity.WARNING),
     "W501": ("stale-artifact-not-owned", Severity.WARNING),
     # -- NOTICE --------------------------------------------------------
@@ -102,7 +105,9 @@ CODES: dict[str, tuple[str, Severity]] = {
     "N201": ("numeric-pin-accepted", Severity.NOTICE),
     "N202": ("decorated-pin-name", Severity.NOTICE),
     "N203": ("pin-ignored-by-user", Severity.NOTICE),
+    "N204": ("ignore-pin-unused", Severity.NOTICE),
     "N301": ("identifier-renamed", Severity.NOTICE),
+    "N302": ("mcu-identity-not-established", Severity.NOTICE),
     "N501": ("stale-artifact-removed", Severity.NOTICE),
     "N502": ("interrupted-run-recovered", Severity.NOTICE),
     "N503": ("stale-lock-removed", Severity.NOTICE),
@@ -112,6 +117,8 @@ CODES: dict[str, tuple[str, Severity]] = {
     "I101": ("unconnected-pin-row", Severity.INFO),
     "I201": ("non-gpio-connections", Severity.INFO),
     "I202": ("duplicate-connection", Severity.INFO),
+    "I203": ("mcu-identity-matched", Severity.INFO),
+    "I204": ("gpio-capable-pin-not-mapped", Severity.INFO),
 }
 
 # Processing stages, in pipeline order (used for stable sorting).

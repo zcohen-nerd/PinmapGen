@@ -126,7 +126,7 @@ class TestCsvRecords(TempDirTestCase):
         self.assertEqual(result.stderr, "")
         codes = [d["code"] for d in
                  load_json(self.out / OUTPUT_FILES["json"])["diagnostics"]]
-        self.assertEqual(codes, ["I101", "I101"])
+        self.assertEqual(sorted(codes), ["I101", "I101", "I203"])
 
     def test_every_row_is_either_mapped_or_diagnosed(self):
         """A file of 6 data rows yields 6 accounted outcomes."""
@@ -227,7 +227,9 @@ class TestCsvHeaderAndDialect(TempDirTestCase):
                     {"LED": ["GP1"]},
                 )
                 if name == "sep.csv":
-                    self.assertEqual(result.codes(), ["N101"])
+                    # N302: no Component column, so the part's identity
+                    # could not be checked (corrective pass).
+                    self.assertEqual(result.codes(), ["N101", "N302"])
 
     def test_sep_preamble_line_numbers_are_file_line_numbers(self):
         source = self.write(
@@ -243,7 +245,7 @@ class TestCsvHeaderAndDialect(TempDirTestCase):
         )
         result = self.generate(source)
         self.assertEqual(result.code, 0, result.stderr)
-        self.assertEqual(result.codes(), ["N101"])
+        self.assertEqual(result.codes(), ["N101", "N302"])
         self.assertEqual(self.pins(), {"LED": ["GP1"]})
 
     def test_undeclared_encodings_are_refused_never_guessed(self):
@@ -349,9 +351,13 @@ class TestNoGuessingNormalization(unittest.TestCase):
     def test_samd21_a6_is_not_pa06(self):
         profile = registry.get_profile("atsamd21")
         self.assertEqual(profile.resolve_pin("A6").kind, "unknown")
-        # A documented board alias keeps working, as an alias.
+        # Corrective pass: A5 is an Arduino Zero label and is refused too,
+        # with the Zero pin named; the port name is what resolves.
         a5 = profile.resolve_pin("A5")
-        self.assertEqual((a5.kind, a5.pin, a5.method), ("gpio", "PB02", "alias"))
+        self.assertEqual((a5.kind, a5.pin), ("rejected", None))
+        self.assertIn("Arduino Zero A5 is PB02", a5.detail)
+        pb02 = profile.resolve_pin("PB02")
+        self.assertEqual((pb02.kind, pb02.pin), ("gpio", "PB02"))
 
     def test_canonical_and_vendor_names_still_resolve(self):
         cases = {
@@ -473,18 +479,17 @@ class TestNonGpioPins(TempDirTestCase):
             ["MYSTERY_PIN", "OTHER_PIN"],
         )
 
-    def test_ignore_pin_cannot_hide_a_real_gpio_silently(self):
+    def test_ignore_pin_cannot_hide_a_real_gpio(self):
+        # Corrective pass: 0.6.0 as first written left the GPIO out with
+        # only a notice (exit 0). A GPIO of the MCU cannot be ignored.
         result = self.generate(
             self.csv("LED,GP1,RP2040,U1\nBTN,GP2,RP2040,U1\n"),
             "--ignore-pin", "GP2",
         )
-        self.assertEqual(result.code, 0, result.stderr)
-        self.assertEqual(result.codes(), ["N203"])
-        doc = load_json(self.out / OUTPUT_FILES["json"])
-        self.assertEqual(doc["pins"], {"LED": ["GP1"]})
-        ignored = [c for c in doc["connections"] if c["kind"] == "ignored"]
-        self.assertEqual([(c["net"], c["raw_pin"]) for c in ignored],
-                         [("BTN", "GP2")])
+        self.assertEqual(result.code, 3)
+        self.assertEqual(result.codes(), ["E206"])
+        self.assertIn("GP2", result.stderr)
+        self.assertEqual(tree_digest(self.out), {})
 
 
 class TestDecoratedPinNames(unittest.TestCase):

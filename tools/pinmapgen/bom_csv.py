@@ -415,6 +415,10 @@ def read_connections(
         Connection(
             net=row["Net"], pin=row["Pin"], refdes=row["RefDes"],
             pad=row["Pad"], line=row["line"],
+            identity=(
+                (("Component column", row["Component"]),)
+                if (row.get("Component") or "").strip() else ()
+            ),
         )
         for row in rows
         if _normalize_refdes(row["RefDes"]) == wanted

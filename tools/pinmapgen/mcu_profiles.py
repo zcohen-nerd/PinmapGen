@@ -473,6 +473,12 @@ class MCUProfile(ABC):
             allow_numeric_pins: Accept bare numbers as logical GPIO
                 numbers where the profile defines that convention.
             ignore_pins: Symbol pin names the user explicitly excludes.
+                A name is matched whole (after the same notation cleanup
+                as every pin name: case, ``!``/``~{}`` overbars, EAGLE
+                ``@n`` suffixes); there are no wildcards. Only a name
+                this profile does not recognise is excluded - a request
+                to leave out a GPIO, or a name that may be one, is
+                refused with an error (E206).
 
         Returns:
             Canonical dictionary with pins, differential pairs, the
@@ -485,10 +491,14 @@ class MCUProfile(ABC):
             connections = nets_to_connections(nets or {})
 
         ignored = {clean_pin_name(p) for p in ignore_pins}
+        ignore_seen: set[str] = set()
         role_inferrer = PinRoleInferrer()
         normalized: dict[str, list[str]] = {}
         ledger: list[dict[str, Any]] = []
         non_gpio_by_category: dict[str, int] = {}
+        # note -> [(category, raw pin, net)] for connected non-GPIO pins
+        # that the MCU could also use as GPIOs.
+        gpio_capable: dict[str, list[tuple[str, str, str]]] = {}
 
         ordered = sorted(
             connections,
@@ -520,17 +530,27 @@ class MCUProfile(ABC):
                 )
                 continue
 
-            if clean_pin_name(conn.pin) in ignored:
-                entry["kind"] = "ignored"
-                collector.add(
-                    "N203",
-                    f"Pin '{conn.pin}' on net '{conn.net}' was excluded "
-                    "by --ignore-pin and is not part of the pin map.",
-                    stage="normalize", **where,
-                )
-                continue
-
             res = self.resolve_pin(conn.pin, allow_numeric=allow_numeric_pins)
+
+            cleaned_name = clean_pin_name(conn.pin)
+            if cleaned_name in ignored:
+                ignore_seen.add(cleaned_name)
+                if res.kind == "unknown":
+                    entry["kind"] = "ignored"
+                    collector.add(
+                        "N203",
+                        f"Pin '{conn.pin}' on net '{conn.net}' was excluded "
+                        "by --ignore-pin and is not part of the pin map.",
+                        stage="normalize", **where,
+                    )
+                    continue
+                if res.kind != "non_gpio":
+                    # Leaving out a GPIO, or a name that may be one, would
+                    # publish a pin map that looks complete and is not.
+                    self._report_ignore_refused(collector, conn, res, where)
+                # A recognised non-GPIO pin is left out anyway; the
+                # request changes nothing and the connection keeps its
+                # non_gpio classification.
 
             if res.kind == "non_gpio":
                 entry["kind"] = "non_gpio"
@@ -538,6 +558,10 @@ class MCUProfile(ABC):
                 non_gpio_by_category[entry["category"]] = (
                     non_gpio_by_category.get(entry["category"], 0) + 1
                 )
+                if res.detail:
+                    gpio_capable.setdefault(res.detail, []).append(
+                        (entry["category"], conn.pin, conn.net)
+                    )
                 continue
 
             if res.kind != "gpio":
@@ -585,6 +609,16 @@ class MCUProfile(ABC):
         normalized = dict(sorted(normalized.items(),
                                  key=lambda kv: natural_key(kv[0])))
 
+        for name in sorted(ignored - ignore_seen, key=natural_key):
+            collector.add(
+                "N204",
+                f"--ignore-pin {name} matched no pin of this part; the "
+                "option had no effect.",
+                stage="normalize",
+                hint="The name must be the whole pin name as the input "
+                     "writes it; wildcards and lists are not supported.",
+            )
+
         if non_gpio_by_category:
             total = sum(non_gpio_by_category.values())
             detail = ", ".join(
@@ -594,6 +628,18 @@ class MCUProfile(ABC):
                 "I201",
                 f"{total} connection(s) to recognized non-GPIO pins were "
                 f"accounted for and left out of the pin map ({detail}).",
+                stage="normalize",
+            )
+
+        for note in sorted(gpio_capable):
+            hits = gpio_capable[note]
+            listed = ", ".join(f"{pin} (net '{net}')" for _c, pin, net in hits)
+            categories = "/".join(sorted({c for c, _p, _n in hits}))
+            collector.add(
+                "I204",
+                f"{len(hits)} connection(s) left out of the pin map as "
+                f"{categories} pins are to pins {self.mcu_name} can also "
+                f"use as GPIOs: {listed}. {note}",
                 stage="normalize",
             )
 
@@ -718,6 +764,43 @@ class MCUProfile(ABC):
                 print(line, file=sys.stderr)
         return canonical
 
+    def _report_ignore_refused(
+        self,
+        collector: DiagnosticCollector,
+        conn: Connection,
+        res: PinResolution,
+        where: dict[str, Any],
+    ) -> None:
+        """Record the ERROR for an --ignore-pin request that is refused."""
+        mcu = self.mcu_name
+        if res.kind == "gpio":
+            why = f"it is {mcu} pin {res.pin}"
+            extra = {"pin": res.pin}
+        elif res.kind in ("numeric", "numeric_unsupported"):
+            why = "a bare number may be a GPIO number"
+            extra = {}
+        elif res.kind == "ambiguous":
+            why = f"it names more than one {mcu} pin ({res.detail})"
+            extra = {}
+        else:
+            why = (
+                f"it is a label that may name a {mcu} GPIO and is refused "
+                "for that reason"
+            )
+            extra = {}
+        collector.add(
+            "E206",
+            f"--ignore-pin was refused for pin '{conn.pin}' on net "
+            f"'{conn.net}': {why}. Only a pin name {mcu} does not "
+            "recognise can be excluded; the connection was not left out.",
+            stage="normalize",
+            hint="Remove this --ignore-pin. It is for symbol pins that "
+                 "are not MCU signals at all; a connected GPIO left out "
+                 "of the pin map would be missing from the firmware "
+                 "without any sign of it.",
+            **extra, **where,
+        )
+
     def _report_unresolved(
         self,
         collector: DiagnosticCollector,
@@ -806,6 +889,8 @@ class MCUProfile(ABC):
 _DROP_CODES = frozenset(
     {"E105", "E201", "E202", "E203", "E204", "E205"}
 )
+# (E206, a refused --ignore-pin, is not one of them: that connection is
+# mapped or rejected by its own rule and reported separately.)
 
 
 def apply_diagnostics(

@@ -27,30 +27,39 @@ output = "P{0}{1:02}"
 # (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
 # it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
-# Arduino Zero aliases
-[normalization.aliases]
-D0  = "PA11"
-D1  = "PA10"
-D2  = "PA14"
-D3  = "PA09"
-D4  = "PA08"
-D5  = "PA15"
-D6  = "PA20"
-D7  = "PA21"
-D8  = "PA06"
-D9  = "PA07"
-D10 = "PA18"
-D11 = "PA16"
-D12 = "PA19"
-D13 = "PA17"
-A0  = "PA02"
-A1  = "PB08"
-A2  = "PB09"
-A3  = "PA04"
-A4  = "PA05"
-A5  = "PB02"
-SDA = "PA22"
-SCL = "PA23"
+# (0.6.0 corrective pass) Board labels are refused, not mapped. A label
+# such as D13 or A0 belongs to a development board and its firmware
+# core, not to the MCU: the same label is a different pin on another
+# board. PinmapGen has no way to be told which board a schematic is
+# for, so it does not choose one. Each entry names the pin the label
+# has on the reference board where a core variant file establishes it.
+# A symbol pin that also carries the port name ("PB5/D13") still
+# resolves through the port name.
+# Source for the Arduino Zero pins: ArduinoCore-samd 1.8.14,
+# variants/arduino_zero/variant.cpp.
+[normalization.rejected]
+D0  = "D0 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D0 is PA11)"
+D1  = "D1 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D1 is PA10)"
+D2  = "D2 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D2 is PA14)"
+D3  = "D3 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D3 is PA09)"
+D4  = "D4 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D4 is PA08)"
+D5  = "D5 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D5 is PA15)"
+D6  = "D6 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D6 is PA20)"
+D7  = "D7 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D7 is PA21)"
+D8  = "D8 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D8 is PA06)"
+D9  = "D9 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D9 is PA07)"
+D10 = "D10 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D10 is PA18)"
+D11 = "D11 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D11 is PA16)"
+D12 = "D12 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D12 is PA19)"
+D13 = "D13 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero D13 is PA17)"
+A0  = "A0 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A0 is PA02)"
+A1  = "A1 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A1 is PB08)"
+A2  = "A2 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A2 is PB09)"
+A3  = "A3 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A3 is PA04)"
+A4  = "A4 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A4 is PA05)"
+A5  = "A5 is an Arduino board label, not a SAM D21 pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Zero A5 is PB02)"
+SDA = "SDA is a board label on SAM D21 designs: the I2C signals can be routed to several SERCOM pads, so the name does not identify one pin. Use the port pin name (on the Arduino Zero SDA is PA22)"
+SCL = "SCL is a board label on SAM D21 designs: the I2C signals can be routed to several SERCOM pads, so the name does not identify one pin. Use the port pin name (on the Arduino Zero SCL is PA23)"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -219,9 +228,18 @@ pins = { out = "PA02" }
 # ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
 # Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
 # A connection to one of these is accounted for (kind "non_gpio" in
-# pinmap.json) instead of being reported as an unknown pin. Only dedicated
-# pins belong here; a multifunction pin that can be a GPIO must not be listed.
-# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_Microchip_SAMD/ATSAMD21G15A-A (parent of ATSAMD21G18A-A)
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: Microchip
+# DS40001882L (SAM D21/DA1 Family): VDDIO, VDDIN, VDDANA, VDDCORE, GND,
+# GNDANA and RESET are dedicated pins (signal description and power supply
+# sections). (convention): RESETN, the exposed-pad names, VDDIO<n>, GND<n>.
+# First taken from the KiCad symbol MCU_Microchip_SAMD/ATSAMD21G15A-A.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
 
 [[non_gpio]]
 category = "supply"

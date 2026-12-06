@@ -74,11 +74,18 @@ class TestArduinoHeaderAscii(unittest.TestCase):
         self.assertNotIn("#define XTAL_NET", header)
         self.assertIn("#define LED 13 ", header)
 
-    def test_nrf_header_notes_raw_nordic_numbering(self):
+    def test_nrf_header_defines_no_pin_constant(self):
+        # 0.6.0 corrective pass: the header used to say "#define LED 13"
+        # with a note that 13 was the raw Nordic number. Rendered directly
+        # (the CLI refuses first, E402) it now stops the build instead.
         cd = _canonical("nrf52840", {"LED": ["P0_13"]})
         header = generate_arduino_with_roles(cd)
         self.assertTrue(header.isascii())
-        self.assertIn("raw Nordic pin numbers", header)
+        self.assertNotIn("#define LED", header)
+        self.assertIn(
+            '#error "PinmapGen: LED (P0_13) has no Arduino pin number '
+            'for this MCU"', header,
+        )
 
     def test_non_nrf_header_has_no_nordic_note(self):
         cd = _canonical("rp2040", {"LED": ["GP4"]})

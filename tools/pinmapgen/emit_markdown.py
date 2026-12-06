@@ -10,7 +10,7 @@ from typing import Any
 
 from . import __version__, get_build_timestamp
 from .connections import natural_key
-from .naming import build_name_map, identifier_map
+from .naming import build_name_map, comment_text, identifier_map
 from .pin_metadata import get_special_function as _get_special_function_impl
 from .provenance import INVALID_NOTICE, banner_lines, is_invalid
 from .roles import analyze_roles
@@ -89,6 +89,7 @@ def generate_pinout_documentation(canonical_dict: dict[str, Any]) -> str:
             f"- **Total nets:** {metadata.get('total_nets', 0)}",
             f"- **Total pins:** {metadata.get('total_pins', 0)}",
             f"- **Differential pairs:** {metadata.get('differential_pairs_count', 0)}",
+            *_ignored_lines(canonical_dict),
             "",
         ]
     )
@@ -213,6 +214,30 @@ def generate_pinout_documentation(canonical_dict: dict[str, Any]) -> str:
     )
 
     return "\n".join(lines)
+
+
+def _ignored_lines(canonical_dict: dict[str, Any]) -> list[str]:
+    """Overview lines for connections left out with ``--ignore-pin``.
+
+    The pin map is complete only up to these, so the document that
+    describes it says so instead of leaving it to the run's console.
+    """
+    ignored = [
+        entry for entry in canonical_dict.get("connections", [])
+        if entry.get("kind") == "ignored"
+    ]
+    if not ignored:
+        return []
+    listed = ", ".join(
+        f"`{comment_text(entry.get('raw_pin', ''))}` "
+        f"(net `{comment_text(entry.get('net', ''))}`)"
+        for entry in ignored
+    )
+    line = (
+        f"- **Left out with --ignore-pin:** {len(ignored)} connection(s) "
+        f"not in this pin map: {listed}"
+    )
+    return [line]
 
 
 def generate_single_ended_table(canonical_dict: dict[str, Any]) -> str:

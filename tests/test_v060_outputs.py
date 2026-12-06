@@ -303,7 +303,9 @@ class TestPinmapJsonContract(TempDirTestCase):
             if registry.get_profile_info(name).get("source") != "custom"
         }
         self.assertLessEqual(set(samples), builtin)
-        skip_arduino = {"atsamd51"}
+        # No Arduino header: atsamd51 has no board pin table (E401) and
+        # nrf52840 has no Arduino numbering at all (E402).
+        skip_arduino = {"atsamd51", "nrf52840"}
         for mcu, body in samples.items():
             with self.subTest(mcu=mcu):
                 out = self.tmp / mcu
@@ -545,7 +547,8 @@ class TestNoInventedPinValues(TempDirTestCase):
         source = self.csv("LED,PA17,M,U1\nBTN,PB3,M,U1\n")
         result = self.generate(source, mcu="atsamd51")
         self.assertEqual(result.code, 3)
-        self.assertEqual(result.codes(), ["E401", "E401"])
+        # N302: the Component text "M" names no device (corrective pass).
+        self.assertEqual(result.codes(), ["E401", "E401", "N302"])
         self.assertIn("--no-arduino", result.stderr)
         self.assertEqual(tree_digest(self.out), {})
 
@@ -585,9 +588,11 @@ class TestNoInventedPinValues(TempDirTestCase):
             "atmega328p": "A,PB5,M,U1\nB,PC5,M,U1\nC,PD7,M,U1\n",
             "atmega2560": "A,PB7,M,U1\nB,PE0,M,U1\n",
             "atsamd21": "A,PA17,M,U1\nB,PA02,M,U1\n",
-            "nrf52840": "A,P0.13,M,U1\nB,P1.15,M,U1\n",
             "stm32g0": "A,PA5,M,U1\n",
         }
+        # nrf52840 is not in this list any more: no Arduino header is
+        # generated for it at all (see TestNrfArduinoIsRefused in
+        # test_v060_corrective.py).
         for mcu, body in cases.items():
             with self.subTest(mcu=mcu):
                 out = self.tmp / mcu
@@ -621,11 +626,15 @@ class TestNoInventedPinValues(TempDirTestCase):
 
     def test_format_that_cannot_run_on_the_mcu_is_flagged(self):
         avr = self.generate(self.csv("LED,PB5,M,U1\n"), mcu="atmega328p")
-        self.assertEqual(avr.codes(), ["W402"])
+        self.assertEqual(avr.codes(), ["W402", "N302"])
+        # Corrective pass: the nRF52840 Arduino header was a warning
+        # (W401) with raw Nordic numbers in the file; it is now refused.
         out = self.tmp / "nrf"
         nrf = self.generate(self.csv("LED,P0.13,M,U1\n", name="n.csv"),
                             mcu="nrf52840", out=out)
-        self.assertEqual(nrf.codes(), ["W401"])
+        self.assertEqual(nrf.code, 3)
+        self.assertEqual(nrf.codes(), ["E402", "N302"])
+        self.assertEqual(tree_digest(out), {})
         strict = self.generate(self.csv("LED,P0.13,M,U1\n", name="n.csv"),
                                "--strict", mcu="nrf52840", out=self.tmp / "s")
         self.assertEqual(strict.code, 3)

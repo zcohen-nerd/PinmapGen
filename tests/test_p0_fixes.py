@@ -14,6 +14,7 @@ import unittest
 from tools.pinmapgen.emit_arduino import (
     _NO_ARDUINO_PIN,
     _arduino_pin_literal,
+    arduino_pin_value,
     generate_arduino_with_roles,
 )
 from tools.pinmapgen.emit_micropython import (
@@ -157,8 +158,12 @@ class TestArduinoFamilyLiterals(unittest.TestCase):
     def test_stm32_pin_name_passthrough(self):
         self.assertEqual(_arduino_pin_literal("PA10", "stm32f411"), "PA10")
 
-    def test_nrf_flat_number(self):
-        self.assertEqual(_arduino_pin_literal("P1_00", "nrf52840"), "32")
+    def test_nrf_has_no_arduino_number(self):
+        # 0.6.0 corrective pass: the Nordic number (port * 32 + pin, here
+        # 32) is not an Arduino pin number - each board's variant assigns
+        # its own - so no value is produced for an nRF52840 pin.
+        self.assertIsNone(arduino_pin_value("P1_00", "nrf52840"))
+        self.assertIsNone(arduino_pin_value("P0_13", "nrf52840"))
 
 
 class TestArduinoFamilyMacros(unittest.TestCase):

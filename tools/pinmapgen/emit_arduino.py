@@ -54,7 +54,8 @@ def emit_arduino_header(
 # rendered anyway carries an #error line instead of a usable-looking value.
 _NO_ARDUINO_PIN = "255"
 
-# Arduino Uno mapping (mirrors the D0-D13/A0-A5 aliases in atmega328p.toml).
+# Arduino Uno mapping: variants/standard/pins_arduino.h of the Arduino AVR
+# core (checked against 1.8.8 in the 0.6.0 corrective pass).
 _UNO_PIN_MAP = {
     "PD0": "0", "PD1": "1", "PD2": "2", "PD3": "3",
     "PD4": "4", "PD5": "5", "PD6": "6", "PD7": "7",
@@ -64,8 +65,8 @@ _UNO_PIN_MAP = {
     "PC3": "A3", "PC4": "A4", "PC5": "A5",
 }
 
-# Arduino Mega 2560 mapping (standard variant pins_arduino.h, digital 0-53
-# then A0-A15). Mirrors the aliases in atmega2560.toml.
+# Arduino Mega 2560 mapping: variants/mega/pins_arduino.h of the Arduino
+# AVR core (checked against 1.8.8), digital 0-53 then A0-A15.
 _MEGA_DIGITAL = [
     "PE0", "PE1", "PE4", "PE5", "PG5", "PE3", "PH3", "PH4", "PH5", "PH6",
     "PB4", "PB5", "PB6", "PB7", "PJ1", "PJ0", "PH1", "PH0", "PD3", "PD2",
@@ -81,8 +82,8 @@ _MEGA_ANALOG = [
 _MEGA_PIN_MAP = {p: str(i) for i, p in enumerate(_MEGA_DIGITAL)}
 _MEGA_PIN_MAP.update({p: f"A{i}" for i, p in enumerate(_MEGA_ANALOG)})
 
-# Arduino Zero mapping (mirrors the D0-D13/A0-A5 aliases in atsamd21.toml,
-# plus the Zero's SDA/SCL pins 20/21).
+# Arduino Zero mapping: variants/arduino_zero/variant.cpp of ArduinoCore-samd
+# (checked against 1.8.14), D0-D13, A0-A5 and the Zero's SDA/SCL pins 20/21.
 _ZERO_PIN_MAP = {
     "PA11": "0", "PA10": "1", "PA14": "2", "PA09": "3", "PA08": "4",
     "PA15": "5", "PA20": "6", "PA21": "7", "PA06": "8", "PA07": "9",
@@ -99,6 +100,32 @@ _BOARD_PIN_MAPS = {
     "atmega328p": _UNO_PIN_MAP,
     "atmega2560": _MEGA_PIN_MAP,
     "atsamd21": _ZERO_PIN_MAP,
+}
+
+# The board whose numbering each table above is. It is stated in the
+# generated header, because the numbers are wrong for a board (or a core)
+# that numbers the same MCU's pins differently.
+_REFERENCE_BOARD = {
+    "atmega328p": "Arduino Uno",
+    "atmega2560": "Arduino Mega 2560",
+    "atsamd21": "Arduino Zero",
+}
+
+# Families for which no Arduino pin number is written at all, with the
+# reason shown to the user (diagnostic E402). An nRF52840 pin has no
+# Arduino number of its own: each board's variant table assigns one, the
+# tables differ between boards, and PinmapGen has no verified table for
+# any of them. Until 0.6.0 the Nordic number (port * 32 + pin) was
+# written instead, which addresses a different pin on, for example, the
+# Adafruit Feather nRF52840.
+_NO_ARDUINO_NUMBERING = {
+    "nrf": (
+        "Arduino pin numbers on nRF52840 boards are assigned by each "
+        "board's variant table, the tables differ from board to board "
+        "(the Adafruit nRF52 core does not number Feather nRF52840 pins "
+        "by their Nordic P0.xx/P1.xx numbers), and PinmapGen has no "
+        "verified table for any nRF52840 board"
+    ),
 }
 
 
@@ -131,6 +158,8 @@ def arduino_pin_value(pin_name: str, mcu: str = "") -> str | None:
     if not token:
         return None
     family = _mcu_family(mcu)
+    if family in _NO_ARDUINO_NUMBERING:
+        return None
     if family in ("avr", "sam"):
         return _BOARD_PIN_MAPS.get(mcu.lower(), {}).get(token)
     rp_match = re.fullmatch(r"GP(\d+)", token)
@@ -139,9 +168,6 @@ def arduino_pin_value(pin_name: str, mcu: str = "") -> str | None:
     gpio_match = re.fullmatch(r"GPIO(\d+)", token)
     if gpio_match:
         return gpio_match.group(1)
-    nrf_match = re.fullmatch(r"P(\d+)_(\d+)", token)
-    if nrf_match:
-        return str(int(nrf_match.group(1)) * 32 + int(nrf_match.group(2)))
     if re.fullmatch(r"P([A-Z])(\d+)", token):
         return token  # STM32duino defines PA10 etc. as pin numbers
     return None
@@ -152,6 +178,21 @@ def preflight_arduino(
 ) -> None:
     """Report mappings the Arduino header cannot represent (before writing)."""
     mcu = canonical_dict.get("mcu", "")
+    reason = _NO_ARDUINO_NUMBERING.get(_mcu_family(mcu))
+    if reason is not None:
+        # One diagnostic for the format, not one per pin: no pin of this
+        # MCU can be given a number, whatever the netlist contains.
+        collector.add(
+            "E402",
+            f"The Arduino header (pinmap_arduino.h) cannot be generated "
+            f"for {mcu.upper()}: {reason}. No Arduino pin constants were "
+            "written.",
+            stage="preflight", output_format="arduino",
+            hint="Rerun with --no-arduino to generate the other formats; "
+                 "in Arduino code use the pin names your board's variant "
+                 "defines.",
+        )
+        return
     for net, pin_list in canonical_dict.get("pins", {}).items():
         for pin in pin_list:
             if arduino_pin_value(pin, mcu) is None:
@@ -171,18 +212,6 @@ def preflight_arduino(
                     hint="Move the signal to a pin the board exposes, or "
                          "skip the Arduino header with --no-arduino.",
                 )
-    if _mcu_family(mcu) == "nrf" and canonical_dict.get("pins"):
-        collector.add(
-            "W401",
-            "Arduino pin values for nRF52840 are raw Nordic pin numbers "
-            "(P0.13 = 13, P1.02 = 34). Cores that use board variant "
-            "tables, including the Adafruit nRF52 core, number pins "
-            "differently, so these constants address different pins "
-            "there.",
-            stage="preflight", output_format="arduino",
-            hint="Translate through your board's variant, or skip the "
-                 "Arduino header with --no-arduino.",
-        )
 
 
 def _arduino_pin_literal(pin_name: str, mcu: str = "") -> str:
@@ -191,7 +220,7 @@ def _arduino_pin_literal(pin_name: str, mcu: str = "") -> str:
     RP2040:   ``GP4``    → ``4``
     ESP32:    ``GPIO21`` → ``21``
     STM32:    ``PA10``   → ``PA10``  (STM32duino defines these as pin numbers)
-    nRF52840: ``P0_13``  → ``13``    (port * 32 + pin)
+    nRF52840: no value (board variant tables differ; see E402)
     AVR/SAMD: board map  → ``13`` / ``A4`` (Uno, Mega, Zero mappings)
 
     Args:
@@ -203,6 +232,18 @@ def _arduino_pin_literal(pin_name: str, mcu: str = "") -> str:
     """
     value = arduino_pin_value(pin_name, mcu)
     return value if value is not None else _NO_ARDUINO_PIN
+
+
+def _reference_board_lines(mcu: str) -> list[str]:
+    """Header comment naming the board the pin numbers belong to."""
+    board = _REFERENCE_BOARD.get(mcu.lower())
+    if board is None:
+        return []
+    return [
+        " *",
+        f" * Pin numbers are those of the {board}. A board or core that",
+        " * numbers this MCU's pins differently needs its own numbers.",
+    ]
 
 
 def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
@@ -238,6 +279,7 @@ def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
             " *",
             " * This file contains pin definitions, helper structures, and macros",
             " * for easy hardware access in Arduino/PlatformIO projects.",
+            *_reference_board_lines(canonical_dict.get("mcu", "")),
             " */",
             "",
         ]
@@ -279,19 +321,6 @@ def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
                 "",
             ]
         )
-
-        if _mcu_family(canonical_dict.get("mcu", "")) == "nrf":
-            lines.extend(
-                [
-                    "// NOTE: values are raw Nordic pin numbers"
-                    " (P0.13 = 13, P1.02 = 34).",
-                    "// Cores that use board variant tables (e.g. the"
-                    " Adafruit nRF52 core) map",
-                    "// Arduino pin numbers differently - translate via your"
-                    " board's variant if needed.",
-                    "",
-                ]
-            )
 
         # One shared, order-independent name map (reserved-aware) so every
         # output format emits the same constant for the same net, and a

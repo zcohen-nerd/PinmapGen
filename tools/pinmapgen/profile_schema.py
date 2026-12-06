@@ -45,7 +45,9 @@ _NORMALIZATION_KEYS = frozenset({
     "canonical_prefix", "allow_numeric", "patterns", "aliases", "rejected",
 })
 
-_NON_GPIO_KEYS = frozenset({"category", "names", "patterns", "description"})
+_NON_GPIO_KEYS = frozenset(
+    {"category", "names", "patterns", "description", "gpio_capable"}
+)
 
 # Categories a [[non_gpio]] group may declare.
 NON_GPIO_CATEGORIES = frozenset({
@@ -559,6 +561,16 @@ def _validate_non_gpio(
         desc = group.get("description")
         if desc is not None and not isinstance(desc, str):
             errors.append(f"{ctx}.description must be str")
+        capable = group.get("gpio_capable")
+        if capable is not None and (
+            not isinstance(capable, str) or not capable.strip()
+        ):
+            # The value is the sentence shown to the user (I204), so a
+            # bare true/false is not accepted.
+            errors.append(
+                f"{ctx}.gpio_capable must be a non-empty str saying how "
+                "the pins can be used as GPIOs"
+            )
         if "names" not in group and "patterns" not in group:
             errors.append(f"{ctx}: must have 'names' or 'patterns'")
         for field in ("names", "patterns"):

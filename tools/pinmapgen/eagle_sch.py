@@ -157,6 +157,29 @@ def _module_report(root: ET.Element, normalized_ref: str) -> tuple[bool, list[st
     return bool(modules) or has_instances, sorted(containing)
 
 
+def _part_identity(
+    schematic: ET.Element, normalized_ref: str,
+) -> tuple[tuple[str, str], ...]:
+    """What the top-level ``<part>`` element says the selected part is.
+
+    The library device (``deviceset`` plus the variant in ``device``, the
+    name the Fusion ULP exports as Component) and the part's ``value``.
+    """
+    found: dict[tuple[str, str], None] = {}
+    for part in schematic.findall("parts/part"):
+        if _normalize_refdes(part.get("name") or "") != normalized_ref:
+            continue
+        device = (
+            (part.get("deviceset") or "") + (part.get("device") or "")
+        ).strip()
+        if device:
+            found[("part deviceset", device)] = None
+        value = (part.get("value") or "").strip()
+        if value:
+            found[("part value", value)] = None
+    return tuple(found)
+
+
 def _top_level_connections(
     root: ET.Element, lines: dict[ET.Element, int], normalized_ref: str,
     collector: DiagnosticCollector,
@@ -172,6 +195,7 @@ def _top_level_connections(
     schematic = root.find("drawing/schematic")
     if schematic is None:
         return connections
+    identity = _part_identity(schematic, normalized_ref)
     for sheet in schematic.findall("sheets/sheet"):
         for net in sheet.findall("nets/net"):
             net_name = (net.get("name") or "").strip()
@@ -207,7 +231,7 @@ def _top_level_connections(
                     connections.append(
                         Connection(
                             net=net_name, pin=pin_name, refdes=part_ref,
-                            line=lines.get(pinref),
+                            line=lines.get(pinref), identity=identity,
                         )
                     )
     return connections

@@ -21,6 +21,10 @@ class Connection:
     refdes: str = ""
     pad: str = ""  # physical package pad; provenance only
     line: int | None = None  # 1-based source line where the record starts
+    # What the source says the part is, as (source, text) pairs - the CSV
+    # Component column, or an EAGLE part's deviceset and value. Used only
+    # to check the choice of profile (see identity.py); never to map a pin.
+    identity: tuple[tuple[str, str], ...] = ()
 
 
 def nets_to_connections(nets: dict[str, list[str]]) -> list[Connection]:

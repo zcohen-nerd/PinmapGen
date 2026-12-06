@@ -224,9 +224,13 @@ def generate_mermaid_graph(canonical_dict: dict[str, Any]) -> str:
     # out sensor bus is not a power rail and must not render as one.
     if multi_pin_nets:
         lines.append("    %% Multi-pin nets")
-        for net_name, pin_list in sorted(multi_pin_nets):
+        # Natural order (GP2 before GP10), the order every other output
+        # lists the pins of a multi-pin net in.
+        for net_name, pin_list in sorted(
+            multi_pin_nets, key=lambda item: natural_key(item[0])
+        ):
             node_id = node_id_map.get(net_name, _sanitize_node_id(net_name))
-            pins_str = ", ".join(sorted(pin_list))
+            pins_str = ", ".join(sorted(pin_list, key=natural_key))
             label = f"{_escape_label(net_name)}<br/>{_escape_label(pins_str)}"
             lines.append(f'    MCU --> {node_id}["{label}"]')
             style = _get_node_style(net_name, "", canonical_dict)

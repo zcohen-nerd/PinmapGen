@@ -22,10 +22,17 @@ output = "P{0}{1}"
 # it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
 [normalization.aliases]
+# SWDIO, SWCLK and NRST are functions of exactly one pin each on the
+# STM32G071 (ST DS12232 Rev 5, Table 12: PA13, PA14-BOOT0, PF2-NRST).
+# (0.6.0 corrective pass) BOOT1 = PB2 was removed: the STM32G0 has no
+# BOOT1 pin - nBOOT1 is an option bit - and PB2 is an ordinary I/O there.
 SWDIO   = "PA13"
 SWCLK   = "PA14"
 NRST    = "PF2"
-BOOT1   = "PB2"
+
+# Names that are refused with an explanation (diagnostic E205).
+[normalization.rejected]
+BOOT1 = "BOOT1 is not a pin of the STM32G0: nBOOT1 is an option bit, not a pin (ST DS12232 Rev 5, Table 12). Earlier versions read BOOT1 as PB2; if the signal is on PB2, name the pin PB2"
 
 # ── Pin groups (base GPIO capability) ────────────────────────────────────
 
@@ -114,9 +121,6 @@ add_capabilities = ["pwm", "adc"]
 [[pins.individual]]
 name             = "PB2"
 add_capabilities = ["adc"]
-special_function       = "Boot1 Pin"
-special_function_short = "BOOT1"
-warnings               = ["PB2 is BOOT1 strapping pin"]
 [[pins.individual]]
 name             = "PB3"
 add_capabilities = ["pwm", "spi_sck"]
@@ -251,9 +255,18 @@ pins     = { ch0 = "PA0", ch1 = "PA1", ch2 = "PA2", ch3 = "PA3", ch4 = "PA4", ch
 # ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
 # Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
 # A connection to one of these is accounted for (kind "non_gpio" in
-# pinmap.json) instead of being reported as an unknown pin. Only dedicated
-# pins belong here; a multifunction pin that can be a GPIO must not be listed.
-# Source: STM32G071x8/xB datasheet pin table, from the maintainers' reading; NOT fetched or cross-checked during 0.6.0 (the KiCad symbol could not be retrieved)
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: ST DS12232 Rev 5
+# (STM32G071x8/xB, June 2025), Table 12 Pin assignment and description: the
+# supply pins are VBAT, VREF+, VDD/VDDA and VSS/VSSA. PF2-NRST and
+# PA14-BOOT0 are I/O pins and are not listed here. (convention): VDD, VDDA,
+# VSS, VSSA written separately, GND, the exposed-pad names, VDD<n>, VSS<n>.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
 
 [[non_gpio]]
 category = "supply"

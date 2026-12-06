@@ -149,6 +149,9 @@ class TOMLProfile(MCUProfile):
         # crystal, ...): exact names and full-match regexes per category.
         self._non_gpio_names: dict[str, str] = {}
         self._non_gpio_patterns: list[tuple[re.Pattern[str], str]] = []
+        # Category -> note, for groups whose pins the MCU can also use as
+        # GPIOs (reported with I204 when such a pin is connected).
+        self._gpio_capable_notes: dict[str, str] = {}
         for group in self._config.get("non_gpio", []):
             category = group.get("category", "other")
             for pin_name in group.get("names", []):
@@ -157,6 +160,11 @@ class TOMLProfile(MCUProfile):
                 self._non_gpio_patterns.append(
                     (re.compile(regex, re.IGNORECASE), category)
                 )
+            if group.get("gpio_capable"):
+                for pin_name in group.get("names", []):
+                    self._gpio_capable_notes[pin_name.upper()] = (
+                        group["gpio_capable"]
+                    )
 
         # Store display metadata for downstream use.
         self.display_name: str = profile_cfg.get("display_name", name.upper())
@@ -291,7 +299,10 @@ class TOMLProfile(MCUProfile):
 
         category = self._non_gpio_category(cleaned)
         if category is not None:
-            return PinResolution("non_gpio", category=category)
+            return PinResolution(
+                "non_gpio", category=category,
+                detail=self._gpio_capable_notes.get(cleaned),
+            )
 
         if cleaned.isascii() and cleaned.isdigit():
             if not allow_numeric:
@@ -320,6 +331,7 @@ class TOMLProfile(MCUProfile):
         found: dict[str, None] = {}
         rejected: list[str] = []
         non_gpio: str | None = None
+        non_gpio_note: str | None = None
         split_happened = len(strong) > 1
         for token in strong:
             hit = self._resolve_token(token)
@@ -340,6 +352,7 @@ class TOMLProfile(MCUProfile):
                         rejected.append(sub)
             if non_gpio is None:
                 non_gpio = self._non_gpio_category(token)
+                non_gpio_note = self._gpio_capable_notes.get(token)
 
         if not split_happened:
             return PinResolution(
@@ -363,7 +376,9 @@ class TOMLProfile(MCUProfile):
                 detail=f"'{rejected[0]}': {self._rejected[rejected[0]]}",
             )
         if non_gpio is not None:
-            return PinResolution("non_gpio", category=non_gpio)
+            return PinResolution(
+                "non_gpio", category=non_gpio, detail=non_gpio_note,
+            )
         return PinResolution(
             "unknown",
             detail=f"Cannot normalize pin name '{cleaned}' "
