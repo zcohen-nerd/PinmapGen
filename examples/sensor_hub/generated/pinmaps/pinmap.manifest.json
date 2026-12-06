@@ -1,0 +1,33 @@
+{
+  "files": {
+    "firmware/docs/PINOUT.md": {
+      "format": "markdown",
+      "sha256": "4ba3d8bf5166a649a92400d135ca26ebcaf2c64935bfa47077fd189a28567929"
+    },
+    "firmware/docs/pinout.mmd": {
+      "format": "mermaid",
+      "sha256": "8c59ef38f12b776f9b53c65bbb7a3f3390129a823872eb45756bc049213f2499"
+    },
+    "firmware/include/pinmap_arduino.h": {
+      "format": "arduino",
+      "sha256": "8d481e2c497d4826be3b6dde3376fec2d8c80703d7ac8061dff5138d7e41949d"
+    },
+    "firmware/micropython/pinmap_micropython.py": {
+      "format": "micropython",
+      "sha256": "c959e6b06d53709ffddfb902176333fd1003c1757113ecaf920db09f4c74c1ab"
+    },
+    "pinmaps/pinmap.json": {
+      "format": "json",
+      "sha256": "99cf7060decf61a2ca87e9ed08afdcaf81badfb673b6b3d0808982f85946153b"
+    }
+  },
+  "generation": {
+    "id": "2e6031e11fbcfcf2",
+    "timestamp": "1970-01-01T00:00:00+00:00"
+  },
+  "generator": {
+    "name": "PinmapGen",
+    "version": "0.6.0"
+  },
+  "schema": "pinmapgen-manifest/1"
+}

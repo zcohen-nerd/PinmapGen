@@ -17,20 +17,109 @@
       "SENSOR_DATA"
     ]
   },
+  "connections": [
+    {
+      "kind": "gpio",
+      "net": "BUTTON_IN",
+      "pin": "GP14",
+      "raw_pin": "GP14",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "I2C_SCL",
+      "pin": "GP5",
+      "raw_pin": "GP5",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "I2C_SDA",
+      "pin": "GP4",
+      "raw_pin": "GP4",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LIGHT_ANALOG",
+      "pin": "GP26",
+      "raw_pin": "GP26",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "SENSOR_DATA",
+      "pin": "GP2",
+      "raw_pin": "GP2",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "STATUS_LED",
+      "pin": "GP15",
+      "raw_pin": "GP15",
+      "resolution": "exact"
+    }
+  ],
+  "diagnostics": [],
   "differential_pairs": [],
   "generated": {
     "features": [
       "role_inference",
       "bus_groups",
-      "differential_pairs"
+      "differential_pairs",
+      "connections",
+      "diagnostics",
+      "identifiers",
+      "provenance"
     ],
     "generator": "PinmapGen",
     "timestamp": "1970-01-01T00:00:00+00:00",
-    "version": "0.5.2"
+    "version": "0.6.0"
+  },
+  "generation": {
+    "id": "2e6031e11fbcfcf2",
+    "options": {
+      "allow_errors": false,
+      "allow_numeric_pins": false,
+      "formats": [
+        "json",
+        "micropython",
+        "arduino",
+        "markdown",
+        "mermaid"
+      ],
+      "ignore_pins": []
+    },
+    "status": "ok",
+    "valid": true
+  },
+  "identifiers": {
+    "BUTTON_IN": "BUTTON_IN",
+    "I2C_SCL": "I2C_SCL",
+    "I2C_SDA": "I2C_SDA",
+    "LIGHT_ANALOG": "LIGHT_ANALOG",
+    "SENSOR_DATA": "SENSOR_DATA",
+    "STATUS_LED": "STATUS_LED"
   },
   "mcu": "rp2040",
   "mcu_ref": "U1",
   "metadata": {
+    "accounting": {
+      "connections": 6,
+      "duplicate": 0,
+      "gpio": 6,
+      "ignored": 0,
+      "non_gpio": 0,
+      "rejected": 0
+    },
+    "diagnostic_counts": {
+      "error": 0,
+      "fatal": 0,
+      "info": 0,
+      "notice": 0,
+      "warning": 0
+    },
     "differential_pairs_count": 0,
     "dropped_pins": [],
     "special_functions_long": {
@@ -104,5 +193,20 @@
     "STATUS_LED": [
       "GP15"
     ]
+  },
+  "profile": {
+    "display_name": "RP2040",
+    "family": "rp2",
+    "name": "rp2040",
+    "origin": "builtin",
+    "schema_version": 1,
+    "sha256": "8c4d27db6db43a797dc7cb914fd76bf07f3e2ad7b49170c98d06d27184d5fcac"
+  },
+  "schema_version": "1.0",
+  "source": {
+    "connectivity_sha256": "ed174b86e3c9e5d6e49565b4489c7a842cd7b81e0604752d1234d80e9b5887a8",
+    "format": "csv",
+    "name": "netlist.csv",
+    "sha256": "28179251cd2e813f2a130d7a020be633f182e66ab082a8900703ad39a37f553e"
   }
 }

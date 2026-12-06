@@ -1,7 +1,11 @@
 """
 Auto-generated MicroPython pinmap for RP2040.
 Generated: 1970-01-01 00:00:00 UTC
-Generator: PinmapGen
+Generator: PinmapGen 0.6.0
+Generation: 56ffde9fb3063454
+Source: netlist.csv (sha256 0f58203ef59fe356)
+Profile: rp2040 (builtin, sha256 8c4d27db6db43a79)
+MCU reference: U1
 
 This file bundles pin constants and helper utilities.
 Use them to quickly access hardware in MicroPython.

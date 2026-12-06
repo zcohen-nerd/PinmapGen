@@ -10,20 +10,101 @@
       "BUTTON_2"
     ]
   },
+  "connections": [
+    {
+      "kind": "gpio",
+      "net": "BUTTON_1",
+      "pin": "GP5",
+      "raw_pin": "GP5",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "BUTTON_2",
+      "pin": "GP6",
+      "raw_pin": "GP6",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_BLUE",
+      "pin": "GP4",
+      "raw_pin": "GP4",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_GREEN",
+      "pin": "GP3",
+      "raw_pin": "GP3",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_RED",
+      "pin": "GP2",
+      "raw_pin": "GP2",
+      "resolution": "exact"
+    }
+  ],
+  "diagnostics": [],
   "differential_pairs": [],
   "generated": {
     "features": [
       "role_inference",
       "bus_groups",
-      "differential_pairs"
+      "differential_pairs",
+      "connections",
+      "diagnostics",
+      "identifiers",
+      "provenance"
     ],
     "generator": "PinmapGen",
     "timestamp": "1970-01-01T00:00:00+00:00",
-    "version": "0.5.2"
+    "version": "0.6.0"
+  },
+  "generation": {
+    "id": "56ffde9fb3063454",
+    "options": {
+      "allow_errors": false,
+      "allow_numeric_pins": false,
+      "formats": [
+        "json",
+        "micropython",
+        "arduino",
+        "markdown",
+        "mermaid"
+      ],
+      "ignore_pins": []
+    },
+    "status": "ok",
+    "valid": true
+  },
+  "identifiers": {
+    "BUTTON_1": "BUTTON_1",
+    "BUTTON_2": "BUTTON_2",
+    "LED_BLUE": "LED_BLUE",
+    "LED_GREEN": "LED_GREEN",
+    "LED_RED": "LED_RED"
   },
   "mcu": "rp2040",
   "mcu_ref": "U1",
   "metadata": {
+    "accounting": {
+      "connections": 5,
+      "duplicate": 0,
+      "gpio": 5,
+      "ignored": 0,
+      "non_gpio": 0,
+      "rejected": 0
+    },
+    "diagnostic_counts": {
+      "error": 0,
+      "fatal": 0,
+      "info": 0,
+      "notice": 0,
+      "warning": 0
+    },
     "differential_pairs_count": 0,
     "dropped_pins": [],
     "special_functions_long": {
@@ -87,5 +168,20 @@
     "LED_RED": [
       "GP2"
     ]
+  },
+  "profile": {
+    "display_name": "RP2040",
+    "family": "rp2",
+    "name": "rp2040",
+    "origin": "builtin",
+    "schema_version": 1,
+    "sha256": "8c4d27db6db43a797dc7cb914fd76bf07f3e2ad7b49170c98d06d27184d5fcac"
+  },
+  "schema_version": "1.0",
+  "source": {
+    "connectivity_sha256": "b21e90ccbb4e7532e95dbf4352237dda854b185fdc703ba368970584bcb24523",
+    "format": "csv",
+    "name": "netlist.csv",
+    "sha256": "0f58203ef59fe3560aa52df61d097e433462e4c33957d807500da93cd0055fa9"
   }
 }
