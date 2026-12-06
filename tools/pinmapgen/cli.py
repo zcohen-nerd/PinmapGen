@@ -7,9 +7,18 @@ Usage:
     python -m tools.pinmapgen.cli --list-mcus
     python -m tools.pinmapgen.cli profiles list [--profile-dir DIR]
     python -m tools.pinmapgen.cli profiles check <name> [--profile-dir DIR]
+
+Exit codes (a documented contract, see docs/diagnostics.md):
+    0  outputs were generated and published
+    1  fatal: the input, profile or output directory could not be processed
+    2  usage: the command line itself was wrong
+    3  validation: the pin map has errors (or, with --strict, warnings);
+       no normal output was written
 """
 
 import argparse
+import contextlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -24,9 +33,50 @@ from . import (
     emit_markdown,
     emit_mermaid,
     emit_micropython,
+    pin_build_datetime,
+    unpin_build_datetime,
 )
-from .naming import build_name_map
-from .profile_registry import registry
+from .diagnostics import (
+    EXIT_FATAL,
+    EXIT_OK,
+    EXIT_USAGE,
+    EXIT_VALIDATION,
+    DiagnosticCollector,
+    PinmapGenError,
+    Severity,
+    render,
+)
+from .identity import check_identity
+from .mcu_profiles import apply_diagnostics
+from .naming import identifier_map
+from .profile_registry import ProfileCollisionError, registry
+from .profile_schema import ProfileValidationError
+from .provenance import attach_provenance
+from .transaction import (
+    INVALID_DIR,
+    OutputTransaction,
+    existing_outputs,
+    is_generator_path,
+    recover_interrupted,
+    write_failure_marker,
+)
+
+STATUS_PREFIX = "PINMAPGEN-STATUS:"
+DIAGNOSTICS_SCHEMA = "pinmapgen-diagnostics/1"
+
+
+def _harden_console() -> None:
+    """Make printing safe on consoles with a narrow encoding.
+
+    Net and pin names come from the schematic and may contain characters a
+    legacy Windows code page cannot encode. Escaping them is better than
+    dying with UnicodeEncodeError after the work is done.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(ValueError, OSError):
+                reconfigure(errors="backslashreplace")
 
 
 class _LogTee:
@@ -100,25 +150,6 @@ def _remove_log_tee(handle: TextIO) -> None:
     handle.close()
 
 
-def _issue_summary(canonical_dict: dict[str, Any]) -> str:
-    """Build the issue-count phrase for the final status line.
-
-    Returns an empty string when the run was clean.
-    """
-    metadata = canonical_dict.get("metadata", {})
-    bits = []
-    n_errors = len(metadata.get("validation_errors", []))
-    n_dropped = len(metadata.get("dropped_pins", []))
-    n_warnings = len(metadata.get("validation_warnings", []))
-    if n_errors:
-        bits.append(f"{n_errors} validation error(s)")
-    if n_dropped:
-        bits.append(f"{n_dropped} dropped pin(s)")
-    if n_warnings:
-        bits.append(f"{n_warnings} warning(s)")
-    return ", ".join(bits)
-
-
 def _version_string() -> str:
     """The single package version — see ``tools.pinmapgen.__version__``."""
     from . import __version__
@@ -143,6 +174,10 @@ Examples:
 Subcommands:
   profiles list [--profile-dir DIR]         table of available MCU profiles
   profiles check <name> [--profile-dir DIR] validate and inspect one profile
+
+Exit status:
+  0  outputs generated      1  fatal error (input/profile/output directory)
+  2  command-line usage     3  validation failed - no normal output written
         """,
     )
 
@@ -208,13 +243,60 @@ Subcommands:
     parser.add_argument(
         "--verbose", "-v", action="store_true", help="Enable verbose output"
     )
-    parser.add_argument(
+    # Failure policy. Errors always stop the run; these two flags move the
+    # line in opposite directions and therefore cannot be combined.
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument(
         "--strict",
         action="store_true",
         help=(
-            "Exit with a non-zero status (2) if the pinmap has validation "
-            "errors or pins that failed to normalize, instead of only "
-            "printing warnings. Recommended for CI."
+            "Treat warnings as blocking too: exit with status 3 and write "
+            "no output if the run produced any WARNING. (Errors block "
+            "with or without this flag.) Recommended for CI."
+        ),
+    )
+    policy.add_argument(
+        "--allow-errors",
+        action="store_true",
+        help=(
+            "Debugging aid: when the pin map has errors, still write the "
+            "files - into <out-root>/pinmapgen-invalid/, each labelled "
+            "INVALID and unusable as firmware input - and exit with "
+            "status 3. Never replaces valid outputs; never overrides a "
+            "fatal error."
+        ),
+    )
+    parser.add_argument(
+        "--allow-numeric-pins",
+        action="store_true",
+        help=(
+            "Accept a bare number in the pin column as a logical GPIO "
+            "number (4 -> GP4 / GPIO4) on MCU families that number their "
+            "GPIOs. Off by default because a bare number is far more "
+            "often a package pad, which is not a GPIO number."
+        ),
+    )
+    parser.add_argument(
+        "--ignore-pin",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "Exclude this MCU symbol pin from the pin map (repeatable). "
+            "NAME is one whole pin name; there are no wildcards. Only a "
+            "pin PinmapGen does not recognise can be excluded: a request "
+            "to leave out a GPIO is refused with an error. Every use is "
+            "recorded and counted in the summary."
+        ),
+    )
+    parser.add_argument(
+        "--diagnostics-file",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Write a machine-readable JSON report of the run (result, "
+            "exit code, counts, every diagnostic) to this file - on "
+            "success and on failure."
         ),
     )
     parser.add_argument(
@@ -258,14 +340,14 @@ Subcommands:
         parser.error("--mcu is required")
     if not args.mcu_ref:
         parser.error("--mcu-ref is required")
-
-    # Validate MCU name against registry.
-    if args.mcu.lower() not in registry:
-        available_now = registry.list_profiles()
-        parser.error(
-            f"Unknown MCU profile '{args.mcu}'. "
-            f"Available: {', '.join(available_now)}"
-        )
+    for name in args.ignore_pin:
+        if not name.strip():
+            parser.error("--ignore-pin needs a pin name")
+        if any(ch in name for ch in "*?"):
+            parser.error(
+                f"--ignore-pin {name}: wildcards are not supported; give "
+                "each pin name in full with its own --ignore-pin"
+            )
 
     return args
 
@@ -309,123 +391,445 @@ def _print_profile_list() -> int:
     return 1 if broken else 0
 
 
-def parse_input_file(args: argparse.Namespace) -> dict[str, list[str]]:
-    """Parse input file and extract net-to-pin mappings."""
-    if args.csv:
-        if args.verbose:
-            print(f"Parsing CSV file: {args.csv}")
-
-        # Check if file exists
-        if not args.csv.exists():
-            print(f"Error: CSV file not found: {args.csv}", file=sys.stderr)
-            sys.exit(1)
-
-        # Parse CSV and extract nets for the specified MCU
-        nets = bom_csv.get_mcu_nets(args.csv, args.mcu_ref)
-
-    elif args.sch:
-        if args.verbose:
-            print(f"Parsing EAGLE schematic: {args.sch}")
-
-        # Check if file exists
-        if not args.sch.exists():
-            print(f"Error: Schematic file not found: {args.sch}", file=sys.stderr)
-            sys.exit(1)
-
-        # Parse schematic and extract nets for the specified MCU
-        nets = eagle_sch.get_mcu_nets_from_schematic(args.sch, args.mcu_ref)
-
-    else:
-        print("Error: No input file specified", file=sys.stderr)
-        sys.exit(1)
-
-    if args.verbose:
-        print(f"Found {len(nets)} nets")
-
-    return nets
-
-
-def create_canonical_pinmap(
-    nets: dict[str, list[str]], mcu_name: str, verbose: bool = False
-) -> dict[str, Any]:
-    """Create canonical pinmap dictionary with normalization and validation."""
-    if verbose:
-        print(f"Normalizing pins for {mcu_name}")
-
-    try:
-        # Get MCU profile from registry
-        profile = registry.get_profile(mcu_name)
-
-        # Create canonical pinmap using profile
-        canonical_dict = profile.create_canonical_pinmap(nets)
-
-        if verbose:
-            metadata = canonical_dict.get("metadata", {})
-            print(f"  - Total nets: {metadata.get('total_nets', 0)}")
-            print(f"  - Total pins: {metadata.get('total_pins', 0)}")
-
-            diff_pairs = canonical_dict.get("differential_pairs", [])
-            if diff_pairs:
-                print(f"  - Detected {len(diff_pairs)} differential pairs:")
-                for pair in diff_pairs:
-                    pos = pair.get("positive")
-                    neg = pair.get("negative")
-                    print(f"    • {pos} / {neg}")
-
-            special_pins = metadata.get("special_pins_used", [])
-            if special_pins:
-                print(f"  - Special pins used: {', '.join(special_pins)}")
-
-        return canonical_dict
-
-    except (ValueError, KeyError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def generate_outputs(canonical_dict: dict[str, Any], args: argparse.Namespace) -> None:
-    """Generate the selected output files from the canonical dictionary.
-
-    pinmap.json is always written; --no-micropython / --no-arduino /
-    --no-markdown skip the corresponding format, and Mermaid is opt-in
-    via --mermaid. The emitters create their own directories.
-    """
-    out_root = args.out_root
-
-    if args.verbose:
-        print("Generating output files...")
-
-    # Canonical JSON pinmap — always written
-    json_path = out_root / "pinmaps" / "pinmap.json"
-    emit_json.emit_json(canonical_dict, json_path)
-    if args.verbose:
-        print(f"  - {json_path}")
-
-    if not getattr(args, "no_micropython", False):
-        micropython_path = (
-            out_root / "firmware" / "micropython" / "pinmap_micropython.py"
-        )
-        emit_micropython.emit_micropython(canonical_dict, micropython_path)
-        if args.verbose:
-            print(f"  - {micropython_path}")
-
-    if not getattr(args, "no_arduino", False):
-        arduino_path = out_root / "firmware" / "include" / "pinmap_arduino.h"
-        emit_arduino.emit_arduino_header(canonical_dict, arduino_path)
-        if args.verbose:
-            print(f"  - {arduino_path}")
-
-    if not getattr(args, "no_markdown", False):
-        markdown_path = out_root / "firmware" / "docs" / "PINOUT.md"
-        emit_markdown.emit_markdown_docs(canonical_dict, markdown_path)
-        if args.verbose:
-            print(f"  - {markdown_path}")
-
+def _selected_formats(args: argparse.Namespace) -> list[str]:
+    """Output formats this run writes; pinmap.json is always one of them."""
+    formats = ["json"]
+    if not args.no_micropython:
+        formats.append("micropython")
+    if not args.no_arduino:
+        formats.append("arduino")
+    if not args.no_markdown:
+        formats.append("markdown")
     if args.mermaid:
-        mermaid_path = out_root / "firmware" / "docs" / "pinout.mmd"
-        emit_mermaid.emit_mermaid_diagram(canonical_dict, mermaid_path)
-        if args.verbose:
-            print(f"  - {mermaid_path}")
+        formats.append("mermaid")
+    return formats
+
+
+_EMITTERS = {
+    "json": emit_json.emit_json,
+    "micropython": emit_micropython.emit_micropython,
+    "arduino": emit_arduino.emit_arduino_header,
+    "markdown": emit_markdown.emit_markdown_docs,
+    "mermaid": emit_mermaid.emit_mermaid_diagram,
+}
+
+
+class _Run:
+    """What one generation did; everything the user is told comes from here."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        source = args.csv or args.sch
+        self.source: Path = source
+        self.source_format = "csv" if args.csv else "eagle-sch"
+        self.collector = DiagnosticCollector(
+            mcu=args.mcu.lower(), mcu_ref=args.mcu_ref,
+            source_file=source.name,
+        )
+        self.canonical: dict[str, Any] | None = None
+        self.outputs = "none"  # none | published | invalid-artifacts
+        self.files: list[str] = []
+        self.removed: list[str] = []
+        self.output_root: Path = args.out_root
+
+    def _say(self, text: str = "") -> None:
+        if self.args.verbose:
+            print(text)
+
+    # -- Pipeline ------------------------------------------------------
+
+    def execute(self) -> None:
+        """Run the pipeline. FATAL conditions raise PinmapGenError."""
+        args, collector = self.args, self.collector
+
+        # First of all, undo a publication that an earlier run was killed
+        # in the middle of - whatever happens to this run afterwards.
+        recover_interrupted(args.out_root, collector)
+
+        key = args.mcu.lower()
+        if key not in registry:
+            raise collector.fatal(
+                "F008",
+                f"Unknown MCU profile '{args.mcu}'. Available: "
+                f"{', '.join(registry.list_profiles())}",
+                stage="profile",
+                hint="Run with --list-mcus, or add a profile directory "
+                     "with --profile-dir.",
+            )
+        try:
+            profile = registry.get_profile(key)
+        except (
+            ProfileValidationError, ProfileCollisionError, ValueError, OSError,
+        ) as exc:
+            raise collector.fatal(
+                "F009", f"MCU profile '{args.mcu}' could not be loaded: {exc}",
+                stage="profile",
+            ) from exc
+
+        if args.csv:
+            self._say(f"Parsing CSV file: {args.csv}")
+            connections = bom_csv.read_connections(
+                args.csv, args.mcu_ref, collector,
+            )
+        else:
+            self._say(f"Parsing EAGLE schematic: {args.sch}")
+            connections = eagle_sch.read_connections(
+                args.sch, args.mcu_ref, collector,
+            )
+        self._say(
+            f"Found {len(connections)} connection(s) on {args.mcu_ref}"
+        )
+
+        # Does the input agree that this part is the profile's device?
+        mcu_identity = check_identity(
+            key, args.mcu_ref, connections, collector,
+        )
+
+        self._say(f"Normalizing pins for {args.mcu}")
+        canonical = profile.create_canonical_pinmap(
+            connections=connections,
+            collector=collector,
+            allow_numeric_pins=args.allow_numeric_pins,
+            ignore_pins=tuple(args.ignore_pin),
+        )
+        canonical["metadata"]["mcu_identity"] = mcu_identity
+        # Record the MCU reference designator so it appears in pinmap.json
+        # and role metadata instead of "UNKNOWN".
+        canonical["mcu_ref"] = args.mcu_ref
+        self.canonical = canonical
+        self._describe(canonical)
+
+        # The emitters rename identifiers that are reserved (a net named
+        # SPI or MOSI must not shadow language/core symbols) or that
+        # collide after sanitization. Record each rename so nobody hunts
+        # for a constant that was quietly renamed.
+        _, rename_notes = identifier_map(canonical.get("pins", {}))
+        for note in rename_notes:
+            collector.add(
+                "N301", note[0].upper() + note[1:] + ".", stage="naming",
+            )
+
+        formats = _selected_formats(args)
+        if "arduino" in formats:
+            emit_arduino.preflight_arduino(canonical, collector)
+        if "micropython" in formats:
+            emit_micropython.preflight_micropython(canonical, collector)
+
+        has_errors = bool(collector.blocking(strict=False))
+        blocked = bool(collector.blocking(strict=args.strict))
+        if blocked and not (has_errors and args.allow_errors):
+            apply_diagnostics(canonical, collector)
+            return
+
+        invalid = has_errors
+        if invalid:
+            status = "invalid"
+        elif collector.count(Severity.WARNING):
+            status = "ok-with-warnings"
+        else:
+            status = "ok"
+        attach_provenance(
+            canonical,
+            source_path=self.source,
+            source_format=self.source_format,
+            profile=profile,
+            options={
+                "allow_errors": bool(invalid),
+                "allow_numeric_pins": bool(args.allow_numeric_pins),
+                "formats": formats,
+                "ignore_pins": sorted(
+                    {name.strip().upper() for name in args.ignore_pin}
+                ),
+            },
+            valid=not invalid,
+            status=status,
+        )
+        apply_diagnostics(canonical, collector)
+
+        # Invalid artifacts never share a directory with valid outputs.
+        self.output_root = (
+            args.out_root / INVALID_DIR if invalid else args.out_root
+        )
+        self._say("Generating output files...")
+        with OutputTransaction(self.output_root, collector) as txn:
+            for fmt in formats:
+                try:
+                    _EMITTERS[fmt](canonical, txn.stage_path(fmt))
+                except OSError as exc:
+                    # Disk full, staging area not writable, ...: an
+                    # environment problem, not a generator defect.
+                    raise collector.fatal(
+                        "F012",
+                        f"Could not write the {fmt} output to the staging "
+                        f"area: {exc}. Nothing was published; existing "
+                        "outputs are unchanged.",
+                        stage="output", output_format=fmt,
+                    ) from exc
+            txn.prepare(canonical["generation"]["id"])
+            # Stale-file warnings found while preparing still count under
+            # --strict: nothing has been published yet.
+            if not invalid and collector.blocking(strict=args.strict):
+                return
+            txn.commit()
+            self.files = list(txn.published)
+            self.removed = list(txn.removed)
+            self.outputs = "invalid-artifacts" if invalid else "published"
+            for rel in self.files:
+                self._say(f"  - {self.output_root / rel}")
+
+    def _describe(self, canonical: dict[str, Any]) -> None:
+        if not self.args.verbose:
+            return
+        metadata = canonical.get("metadata", {})
+        print(f"  - Total nets: {metadata.get('total_nets', 0)}")
+        print(f"  - Total pins: {metadata.get('total_pins', 0)}")
+        diff_pairs = canonical.get("differential_pairs", [])
+        if diff_pairs:
+            print(f"  - Detected {len(diff_pairs)} differential pairs:")
+            for pair in diff_pairs:
+                print(f"    - {pair.get('positive')} / {pair.get('negative')}")
+        special_pins = metadata.get("special_pins_used", [])
+        if special_pins:
+            print(f"  - Special pins used: {', '.join(special_pins)}")
+
+    # -- Outcome -------------------------------------------------------
+
+    def exit_code(self) -> int:
+        collector = self.collector
+        if collector.has_fatal:
+            return EXIT_FATAL
+        if self.outputs == "published":
+            return EXIT_OK
+        return EXIT_VALIDATION
+
+    def result(self) -> str:
+        code = self.exit_code()
+        if code == EXIT_FATAL:
+            return "fatal"
+        if code == EXIT_VALIDATION:
+            return "validation-failed"
+        if self.collector.count(Severity.WARNING):
+            return "ok-with-warnings"
+        return "ok"
+
+
+def _status_line(result: str, code: int, collector: DiagnosticCollector | None,
+                 outputs: str) -> str:
+    """The one machine-readable line front ends (ULP, watcher) key off."""
+    counts = collector.counts() if collector is not None else {}
+    return (
+        f"{STATUS_PREFIX} result={result} exit={code} "
+        f"fatal={counts.get('fatal', 0)} errors={counts.get('error', 0)} "
+        f"warnings={counts.get('warning', 0)} "
+        f"notices={counts.get('notice', 0)} outputs={outputs}"
+    )
+
+
+def _print_diagnostics(collector: DiagnosticCollector, verbose: bool) -> None:
+    """NOTICE and above go to stderr; INFO only with --verbose (stdout)."""
+    ordered = collector.sorted()
+    cap = None if verbose else 10
+    for line in render(ordered, min_severity=Severity.NOTICE, cap=cap):
+        print(line, file=sys.stderr)
+    if verbose:
+        for line in render(
+            ordered, min_severity=Severity.INFO, max_severity=Severity.INFO,
+            cap=None,
+        ):
+            print(line)
+
+
+def _write_diagnostics_file(
+    path: Path | None, *, result: str, code: int, outputs: str,
+    run: "_Run | None" = None,
+) -> None:
+    """Write the JSON run report requested with --diagnostics-file."""
+    if path is None:
+        return
+    collector = run.collector if run is not None else None
+    report: dict[str, Any] = {
+        "schema": DIAGNOSTICS_SCHEMA,
+        "generator": {"name": "PinmapGen", "version": _version_string()},
+        "result": result,
+        "exit_code": code,
+        "counts": collector.counts() if collector is not None else {},
+        "outputs": {"state": outputs, "files": [], "removed": []},
+        "diagnostics": collector.to_list() if collector is not None else [],
+    }
+    if run is not None:
+        report["strict"] = bool(run.args.strict)
+        report["allow_errors"] = bool(run.args.allow_errors)
+        report["outputs"]["files"] = sorted(run.files)
+        report["outputs"]["removed"] = sorted(run.removed)
+        if run.outputs == "invalid-artifacts":
+            report["outputs"]["directory"] = INVALID_DIR
+        generation = (run.canonical or {}).get("generation")
+        if generation and run.outputs != "none":
+            report["generation_id"] = generation["id"]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + ".tmp")
+        with temp.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(report, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temp, path)
+    except OSError as exc:
+        print(
+            f"Warning: could not write diagnostics file {path}: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _scan_option(argv: list[str], name: str) -> str | None:
+    """Value of ``--name VALUE`` / ``--name=VALUE`` without argparse."""
+    value = None
+    for i, arg in enumerate(argv):
+        if arg == name and i + 1 < len(argv):
+            value = argv[i + 1]
+        elif arg.startswith(name + "="):
+            value = arg.split("=", 1)[1]
+    return value
+
+
+def _reserved_path_conflict(
+    option: str, value: Path | str | None, out_root: Path | str,
+) -> str | None:
+    """Message if ``option``'s path is a file PinmapGen itself writes."""
+    if not value or not is_generator_path(value, out_root):
+        return None
+    return (
+        f"{option} {value} names a file that PinmapGen itself writes in the "
+        "output directory. Writing the log or report there would replace a "
+        "generated file; choose a different path."
+    )
+
+
+def _usage_error(message: str) -> int:
+    """Report a command-line error the way argparse does (exit status 2)."""
+    print(f"pinmapgen: error: {message}", file=sys.stderr)
+    print(_status_line("usage-error", EXIT_USAGE, None, "unchanged"))
+    return EXIT_USAGE
+
+
+def _finish(run: _Run) -> int:
+    """Report the run - console, status line, marker, diagnostics file."""
+    args, collector = run.args, run.collector
+    code = run.exit_code()
+    result = run.result()
+    outputs = run.outputs if run.outputs != "none" else "unchanged"
+
+    _print_diagnostics(collector, args.verbose)
+    summary = collector.summary()
+    accounting = (
+        (run.canonical or {}).get("metadata", {}).get("accounting", {})
+    )
+    if accounting.get("ignored"):
+        # Said on every run, whatever the diagnostic cap hid: the pin map
+        # is smaller than the schematic because the user asked for it.
+        print(
+            f"Left out at your request (--ignore-pin): "
+            f"{accounting['ignored']} connection(s) - listed as N203 "
+            "above and as kind 'ignored' in pinmap.json.",
+            file=sys.stderr,
+        )
+    stale = existing_outputs(args.out_root)
+    prefix = "\n" if args.verbose else ""
+    # F014: publication failed AND the rollback failed, so "the old files
+    # are untouched" would be false.
+    mixed = "F014" in collector.codes()
+    if mixed:
+        outputs = "inconsistent"
+
+    if code == EXIT_OK:
+        if summary:
+            print(
+                f"{prefix}Pinmap files generated with {summary} - "
+                "review the messages above"
+            )
+        elif args.verbose:
+            print("\nPinmap generation completed successfully!")
+        else:
+            print("Pinmap files generated successfully")
+        if existing_outputs(args.out_root / INVALID_DIR):
+            # Kept on purpose (nothing is deleted automatically), so say
+            # that they are an earlier run's and not this result.
+            print(
+                f"Note: {args.out_root / INVALID_DIR} still holds INVALID "
+                "artifacts from an earlier --allow-errors run. They are "
+                "not part of this result; delete that folder when you no "
+                "longer need it."
+            )
+    else:
+        if run.outputs == "invalid-artifacts":
+            print(
+                f"{prefix}Validation FAILED ({summary}). INVALID artifacts "
+                f"were written to {run.output_root} for inspection only "
+                "(--allow-errors); they are marked invalid and must not "
+                "be used to build firmware.",
+                file=sys.stderr,
+            )
+        elif code == EXIT_VALIDATION:
+            reason = (
+                "warnings are blocking under --strict"
+                if not collector.blocking(strict=False)
+                else "the pin map has errors"
+            )
+            print(
+                f"{prefix}Validation FAILED ({summary}): {reason}. "
+                "No output files were written.",
+                file=sys.stderr,
+            )
+        elif mixed:
+            print(
+                f"{prefix}PinmapGen stopped on a fatal error while "
+                f"publishing. The files under {args.out_root} may be a MIX "
+                "of two runs - do not use them until PinmapGen has run "
+                "successfully again.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"{prefix}PinmapGen stopped on a fatal error. "
+                "No output files were written.",
+                file=sys.stderr,
+            )
+        if stale and not mixed:
+            print(
+                f"Existing files under {args.out_root} were left unchanged. "
+                "They are from an EARLIER run and do NOT reflect this "
+                "input.",
+                file=sys.stderr,
+            )
+        write_failure_marker(
+            args.out_root,
+            [
+                "PinmapGen: the most recent run FAILED and did not update "
+                "the generated files.",
+                "",
+                f"Input:  {run.source.name}",
+                f"MCU:    {args.mcu} ({args.mcu_ref})",
+                f"Result: {result} (exit code {code})"
+                + (f" - {summary}" if summary else ""),
+                "",
+                (
+                    "Publishing was interrupted and could not be undone: the "
+                    "pin map files in this output tree may be a MIX of two "
+                    "runs. Do not use them."
+                    if mixed else
+                    "The pin map files in this output tree are from an "
+                    "EARLIER run and do NOT reflect that input."
+                ),
+                "Run PinmapGen again and fix the reported problems; this "
+                "file is removed by the next successful run.",
+            ],
+        )
+
+    print(_status_line(result, code, collector, outputs))
+    _write_diagnostics_file(
+        args.diagnostics_file, result=result, code=code, outputs=outputs,
+        run=run,
+    )
+    return code
 
 
 def _profiles_main(argv: list[str]) -> int:
@@ -539,111 +943,97 @@ def _profiles_check_cmd(name: str) -> int:
     return 0
 
 
-def main():
+def main() -> None:
     """Main CLI entry point."""
+    _harden_console()
+    # The log file is opened (and truncated) before anything else runs, so
+    # a log path that names a generated file has to be refused first.
+    if not (len(sys.argv) > 1 and sys.argv[1] == "profiles"):
+        conflict = _reserved_path_conflict(
+            "--log-file", _scan_option(sys.argv, "--log-file"),
+            _scan_option(sys.argv, "--out-root") or ".",
+        )
+        if conflict:
+            sys.exit(_usage_error(conflict))
     # Install the --log-file tee before anything can print, and tear it
     # down (restoring the real streams, flushing the file) on every exit
     # path, including sys.exit() and KeyboardInterrupt.
     log_handle = _install_log_tee(sys.argv)
     try:
-        _run_cli()
+        code = _run_cli()
     finally:
         if log_handle is not None:
             _remove_log_tee(log_handle)
+    if code:
+        sys.exit(code)
 
 
-def _run_cli() -> None:
-    """Parse arguments and run one generation (wrapped by main)."""
+def _run_cli() -> int:
+    """Parse arguments and run one generation. Returns the exit code."""
     # Check for ``profiles`` subcommand before normal argparse.
     if len(sys.argv) > 1 and sys.argv[1] == "profiles":
-        sys.exit(_profiles_main(sys.argv[2:]))
+        return _profiles_main(sys.argv[2:])
 
-    args = None
     try:
-        # Parse command line arguments
         args = parse_arguments()
-
-        if args.verbose:
-            print("PinmapGen - Fusion Electronics to Firmware Bridge")
-            print(f"MCU: {args.mcu} (ref: {args.mcu_ref})")
-            print(f"Output root: {args.out_root}")
-            print()
-
-        # Enable reproducible builds. A pre-existing valid value is
-        # honored (that's the SOURCE_DATE_EPOCH convention), but a
-        # garbage one is replaced rather than left to poison the run.
-        if args.reproducible:
-            existing = os.environ.get("SOURCE_DATE_EPOCH")
-            if existing is None or not existing.strip().lstrip("-").isdigit():
-                os.environ["SOURCE_DATE_EPOCH"] = "0"
-
-        # Parse input file and extract nets
-        nets = parse_input_file(args)
-
-        # Create canonical pinmap with normalization and validation
-        canonical_dict = create_canonical_pinmap(nets, args.mcu, args.verbose)
-
-        # Record the MCU reference designator so it appears in pinmap.json
-        # and role metadata instead of "UNKNOWN".
-        canonical_dict["mcu_ref"] = args.mcu_ref
-
-        # The emitters rename identifiers that are reserved (a net named
-        # SPI or MOSI must not shadow language/core symbols) or that
-        # collide after sanitization. Surface those renames as warnings so
-        # nobody hunts for a constant that was quietly renamed.
-        _, rename_notes = build_name_map(list(canonical_dict.get("pins", {})))
-        if rename_notes:
-            metadata = canonical_dict.setdefault("metadata", {})
-            warning_list = metadata.setdefault("validation_warnings", [])
-            for note in rename_notes:
-                print(f"Warning: {note}", file=sys.stderr)
-                warning_list.append(note)
-
-        # In strict mode, refuse to write outputs from a pinmap with
-        # validation errors or dropped pins (details were already printed
-        # to stderr during normalization).
-        if args.strict:
-            metadata = canonical_dict.get("metadata", {})
-            validation_errors = metadata.get("validation_errors", [])
-            dropped_pins = metadata.get("dropped_pins", [])
-            if validation_errors or dropped_pins:
-                print(
-                    f"Strict mode: {len(validation_errors)} validation "
-                    f"error(s), {len(dropped_pins)} dropped pin(s) — "
-                    "no output written. Fix the netlist or rerun without "
-                    "--strict.",
-                    file=sys.stderr,
-                )
-                sys.exit(2)
-
-        # Generate all output files
-        generate_outputs(canonical_dict, args)
-
-        # Honest final status: never print a bare success line when the
-        # run produced errors, warnings, or dropped pins. The Fusion ULP
-        # keys off this summary to decide which dialog to show.
-        issues = _issue_summary(canonical_dict)
-        prefix = "\n" if args.verbose else ""
-        if issues:
-            print(
-                f"{prefix}Pinmap files generated with {issues} - "
-                "review the messages above"
+    except SystemExit as exc:
+        # argparse reports usage errors itself and exits with status 2.
+        # Front ends still get the status line and the report file.
+        if exc.code not in (0, None):
+            code = exc.code if isinstance(exc.code, int) else EXIT_USAGE
+            print(_status_line("usage-error", code, None, "unchanged"))
+            report = _scan_option(sys.argv, "--diagnostics-file")
+            _write_diagnostics_file(
+                Path(report) if report else None,
+                result="usage-error", code=code, outputs="unchanged",
             )
-        elif args.verbose:
-            print("\nPinmap generation completed successfully!")
-        else:
-            print("Pinmap files generated successfully")
+        raise
 
+    conflict = _reserved_path_conflict(
+        "--diagnostics-file", args.diagnostics_file, args.out_root,
+    )
+    if conflict:
+        return _usage_error(conflict)
+
+    if args.verbose:
+        print("PinmapGen - Fusion Electronics to Firmware Bridge")
+        print(f"MCU: {args.mcu} (ref: {args.mcu_ref})")
+        print(f"Output root: {args.out_root}")
+        print()
+
+    # Enable reproducible builds. A pre-existing valid value is honored
+    # (that's the SOURCE_DATE_EPOCH convention), but a garbage one is
+    # replaced rather than left to poison the run.
+    if args.reproducible:
+        existing = os.environ.get("SOURCE_DATE_EPOCH")
+        if existing is None or not existing.strip().lstrip("-").isdigit():
+            os.environ["SOURCE_DATE_EPOCH"] = "0"
+
+    run = _Run(args)
+    pin_build_datetime()
+    try:
+        run.execute()
+    except PinmapGenError:
+        pass  # already recorded on the collector as a FATAL diagnostic
     except KeyboardInterrupt:
-        print("\nOperation cancelled by user", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        if args is not None and args.verbose:
+        run.collector.add(
+            "F099", "Operation cancelled by user.", stage="cli",
+        )
+    except Exception as exc:
+        run.collector.add(
+            "F099",
+            f"Internal error ({type(exc).__name__}): {exc}",
+            stage="cli",
+            hint="This is a PinmapGen defect - please report it. Rerun "
+                 "with --verbose for a traceback.",
+        )
+        if args.verbose:
             import traceback
 
             traceback.print_exc()
-        sys.exit(1)
+    finally:
+        unpin_build_datetime()
+    return _finish(run)
 
 
 if __name__ == "__main__":

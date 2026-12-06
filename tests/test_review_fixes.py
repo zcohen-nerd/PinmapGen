@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from tools.pinmapgen.bom_csv import parse_csv
+from tools.pinmapgen.diagnostics import DiagnosticCollector
 from tools.pinmapgen.emit_arduino import generate_arduino_with_roles
 from tools.pinmapgen.emit_micropython import (
     _micropython_pin_literal,
@@ -64,13 +65,27 @@ class TestArduinoHeaderAscii(unittest.TestCase):
         cd = _canonical("atmega328p", {"XTAL_NET": ["PB6"], "LED": ["PB5"]})
         header = generate_arduino_with_roles(cd)
         self.assertTrue(header.isascii(), "non-ASCII character in header")
-        self.assertIn("no Arduino pin mapping - replace manually", header)
+        # 0.6.0: an unmapped pin stops the build instead of defining 255.
+        self.assertIn(
+            '#error "PinmapGen: XTAL_NET (PB6) has no Arduino pin number '
+            'for this MCU"',
+            header,
+        )
+        self.assertNotIn("#define XTAL_NET", header)
+        self.assertIn("#define LED 13 ", header)
 
-    def test_nrf_header_notes_raw_nordic_numbering(self):
+    def test_nrf_header_defines_no_pin_constant(self):
+        # 0.6.0 corrective pass: the header used to say "#define LED 13"
+        # with a note that 13 was the raw Nordic number. Rendered directly
+        # (the CLI refuses first, E402) it now stops the build instead.
         cd = _canonical("nrf52840", {"LED": ["P0_13"]})
         header = generate_arduino_with_roles(cd)
         self.assertTrue(header.isascii())
-        self.assertIn("raw Nordic pin numbers", header)
+        self.assertNotIn("#define LED", header)
+        self.assertIn(
+            '#error "PinmapGen: LED (P0_13) has no Arduino pin number '
+            'for this MCU"', header,
+        )
 
     def test_non_nrf_header_has_no_nordic_note(self):
         cd = _canonical("rp2040", {"LED": ["GP4"]})
@@ -78,14 +93,32 @@ class TestArduinoHeaderAscii(unittest.TestCase):
         self.assertNotIn("Nordic", header)
 
 
-class TestCsvSkipWarningCap(unittest.TestCase):
-    """Per-row skip warnings are capped with a summary line."""
+class TestCsvDiagnosticFlood(unittest.TestCase):
+    """Repeated per-row messages are capped with a summary line."""
 
-    def test_warning_flood_is_capped(self):
+    def test_unconnected_pin_rows_are_not_a_flood(self):
+        """0.6.0: a pin row with no net is information, not a warning."""
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = Path(tmpdir) / "netlist.csv"
             lines = ["Net,Pin,Component,RefDes", "LED,GP4,RP2040,U1"]
-            lines += [f",{n},CONN,J1" for n in range(15)]  # 15 bad rows
+            lines += [f",{n},CONN,J1" for n in range(15)]  # unconnected pins
+            csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            collector = DiagnosticCollector()
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rows = parse_csv(csv_path, collector)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(collector.codes(), ["I101"] * 15)
+
+    def test_error_flood_is_capped_on_the_console(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "netlist.csv"
+            lines = ["Net,Pin,Component,RefDes", "LED,GP4,RP2040,U1"]
+            # 15 damaged rows of the MCU itself: net but no pin name.
+            lines += [f"SIG{n},,RP2040,U1" for n in range(15)]
             csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             stderr = io.StringIO()
@@ -93,12 +126,13 @@ class TestCsvSkipWarningCap(unittest.TestCase):
                 rows = parse_csv(csv_path)
 
         self.assertEqual(len(rows), 1)
-        warnings = stderr.getvalue().splitlines()
-        per_row = [w for w in warnings if w.startswith("Warning: Skipping")]
+        printed = stderr.getvalue().splitlines()
+        per_row = [ln for ln in printed if ln.startswith("ERROR [E103]")]
         self.assertEqual(len(per_row), 10)
         self.assertTrue(
-            any("5 more rows skipped (15 total)" in w for w in warnings),
-            warnings,
+            any("5 more [E103] message(s) not shown (15 total" in ln
+                for ln in printed),
+            printed,
         )
 
 

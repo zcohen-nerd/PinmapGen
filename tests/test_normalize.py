@@ -40,8 +40,17 @@ class TestNormalize(unittest.TestCase):
         self.assertEqual(self.rp2040_profile.normalize_pin_name("GP28"), "GP28")
 
         # Alternative formats
-        self.assertEqual(self.rp2040_profile.normalize_pin_name("0"), "GP0")
         self.assertEqual(self.rp2040_profile.normalize_pin_name("IO5"), "GP5")
+
+    def test_rp2040_bare_number_needs_opt_in(self):
+        """0.6.0: a bare number may be a package pad, so it is not guessed."""
+        with self.assertRaises(ValueError) as ctx:
+            self.rp2040_profile.normalize_pin_name("0")
+        self.assertIn("pad", str(ctx.exception))
+        self.assertEqual(
+            self.rp2040_profile.normalize_pin_name("0", allow_numeric=True),
+            "GP0",
+        )
 
     def test_rp2040_special_pins(self):
         """USB names are rejected; ADC aliases map to their GPIOs.
@@ -115,8 +124,16 @@ class TestSTM32G0Normalize(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("PB6"), "PB6")
         # GPIOA5 -> PA5
         self.assertEqual(self.profile.normalize_pin_name("GPIOA5"), "PA5")
-        # A5 -> PA5
-        self.assertEqual(self.profile.normalize_pin_name("A5"), "PA5")
+
+    def test_stm32g0_arduino_style_names_are_rejected(self):
+        """0.6.0: 'A5' is an Arduino analog label, not port A pin 5.
+
+        The old catch-all rule turned A5/D2 into PA5/PD2 - different
+        physical pins from the ones those board labels name.
+        """
+        for name in ("A5", "D2", "B6"):
+            with self.assertRaises(ValueError):
+                self.profile.normalize_pin_name(name)
 
     def test_stm32g0_case_insensitive(self):
         """Test that normalization is case insensitive."""
@@ -164,8 +181,12 @@ class TestESP32Normalize(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("GPIO25"), "GPIO25")
         # IO4 -> GPIO4
         self.assertEqual(self.profile.normalize_pin_name("IO4"), "GPIO4")
-        # Numeric -> GPIOnn
-        self.assertEqual(self.profile.normalize_pin_name("4"), "GPIO4")
+        # A bare number is accepted only on explicit request (0.6.0).
+        with self.assertRaises(ValueError):
+            self.profile.normalize_pin_name("4")
+        self.assertEqual(
+            self.profile.normalize_pin_name("4", allow_numeric=True), "GPIO4"
+        )
 
     def test_esp32_case_insensitive(self):
         """Test that normalization is case insensitive."""

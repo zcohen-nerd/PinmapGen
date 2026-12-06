@@ -10,22 +10,125 @@
       "BUTTON_2"
     ]
   },
+  "connections": [
+    {
+      "kind": "gpio",
+      "net": "BUTTON_1",
+      "pin": "GP5",
+      "raw_pin": "GP5",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "BUTTON_2",
+      "pin": "GP6",
+      "raw_pin": "GP6",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_BLUE",
+      "pin": "GP4",
+      "raw_pin": "GP4",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_GREEN",
+      "pin": "GP3",
+      "raw_pin": "GP3",
+      "resolution": "exact"
+    },
+    {
+      "kind": "gpio",
+      "net": "LED_RED",
+      "pin": "GP2",
+      "raw_pin": "GP2",
+      "resolution": "exact"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "N302",
+      "hint": "Make sure --mcu is the device at this reference designator. Component text that contains the part number (for example RP2040) lets PinmapGen check it.",
+      "mcu": "rp2040",
+      "mcu_ref": "U1",
+      "message": "The input describes U1 as 'U1' (Component column), which does not name a device PinmapGen recognizes, so the choice of profile 'rp2040' could not be checked against the schematic.",
+      "name": "mcu-identity-not-established",
+      "severity": "NOTICE",
+      "source_file": "netlist.csv",
+      "stage": "profile"
+    }
+  ],
   "differential_pairs": [],
   "generated": {
     "features": [
       "role_inference",
       "bus_groups",
-      "differential_pairs"
+      "differential_pairs",
+      "connections",
+      "diagnostics",
+      "identifiers",
+      "provenance"
     ],
     "generator": "PinmapGen",
     "timestamp": "1970-01-01T00:00:00+00:00",
-    "version": "0.5.2"
+    "version": "0.6.0"
+  },
+  "generation": {
+    "id": "e6f911cc21e8d505",
+    "options": {
+      "allow_errors": false,
+      "allow_numeric_pins": false,
+      "formats": [
+        "json",
+        "micropython",
+        "arduino",
+        "markdown",
+        "mermaid"
+      ],
+      "ignore_pins": []
+    },
+    "status": "ok",
+    "valid": true
+  },
+  "identifiers": {
+    "BUTTON_1": "BUTTON_1",
+    "BUTTON_2": "BUTTON_2",
+    "LED_BLUE": "LED_BLUE",
+    "LED_GREEN": "LED_GREEN",
+    "LED_RED": "LED_RED"
   },
   "mcu": "rp2040",
   "mcu_ref": "U1",
   "metadata": {
+    "accounting": {
+      "connections": 5,
+      "duplicate": 0,
+      "gpio": 5,
+      "ignored": 0,
+      "non_gpio": 0,
+      "rejected": 0
+    },
+    "diagnostic_counts": {
+      "error": 0,
+      "fatal": 0,
+      "info": 0,
+      "notice": 1,
+      "warning": 0
+    },
     "differential_pairs_count": 0,
     "dropped_pins": [],
+    "mcu_identity": {
+      "evidence": [
+        {
+          "source": "Component column",
+          "text": "U1"
+        }
+      ],
+      "recognized": [],
+      "status": "not-established"
+    },
     "special_functions_long": {
       "GP26": "ADC Channel 0",
       "GP27": "ADC Channel 1",
@@ -87,5 +190,20 @@
     "LED_RED": [
       "GP2"
     ]
+  },
+  "profile": {
+    "display_name": "RP2040",
+    "family": "rp2",
+    "name": "rp2040",
+    "origin": "builtin",
+    "schema_version": 1,
+    "sha256": "5c220de270a135a088ab6d6a2123d6910aadfb23c1f68127a9e1959e44dc47da"
+  },
+  "schema_version": "1.0",
+  "source": {
+    "connectivity_sha256": "b21e90ccbb4e7532e95dbf4352237dda854b185fdc703ba368970584bcb24523",
+    "format": "csv",
+    "name": "netlist.csv",
+    "sha256": "0f58203ef59fe3560aa52df61d097e433462e4c33957d807500da93cd0055fa9"
   }
 }

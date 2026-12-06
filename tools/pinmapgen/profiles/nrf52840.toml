@@ -24,16 +24,25 @@ output = "P{0}_{1:02}"
 regex  = "P(\\d+)_(\\d+)"
 output = "P{0}_{1:02}"
 
-# Bare GPIO number → P0_xx (for numbers 0-31) — common in Arduino cores
+# GPIO<n> → P0_<n> for n = 0-31: port 0 pin n. (GPIO32 and above are not
+# mapped: they resolve to no pin and are reported.)
 [[normalization.patterns]]
 regex  = "GPIO(\\d+)"
 output = "P0_{0:02}"
 
+# nRESET is a function of the nRF52840 itself and exists on P0.18 only.
 [normalization.aliases]
-# Common Adafruit Feather nRF52840 aliases
-LED1   = "P0_13"
-LED2   = "P0_14"
 NRST   = "P0_18"
+
+# (0.6.0 corrective pass) LED1 / LED2 are refused, not mapped: they are
+# development-board labels, and boards connect their LEDs to different
+# pins. Earlier versions mapped them to P0.13 / P0.14, which is the
+# nRF52840 DK. Source: Adafruit nRF52 Arduino core 1.7.0, variant.h and
+# variant.cpp of pca10056 (PIN_LED1 13, PIN_LED2 14 = P0.13, P0.14) and
+# of feather_nrf52840_express (PIN_LED1 3, PIN_LED2 4 = P1.15, P1.10).
+[normalization.rejected]
+LED1 = "LED1 is a development-board label, not an nRF52840 pin name, and boards connect it to different pins (P0.13 on the nRF52840 DK, P1.15 on the Adafruit Feather nRF52840). Use the port pin name, such as P0.13"
+LED2 = "LED2 is a development-board label, not an nRF52840 pin name, and boards connect it to different pins (P0.14 on the nRF52840 DK, P1.10 on the Adafruit Feather nRF52840). Use the port pin name, such as P0.14"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -189,3 +198,54 @@ pins = { tx = "configurable", rx = "configurable" }
 name = "USB"
 instance = 0
 pins = { dp = "dedicated", dm = "dedicated" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: Nordic
+# Semiconductor nRF52840 Product Specification v1.1 (4413_417, 2019-02-28),
+# section 7.1.1 aQFN73 ball assignments: VDD, VDDH, VBUS, DCC, DCCH,
+# DEC1-DEC6, DECUSB, VSS, VSS_PA, ANT, XC1, XC2, SWDCLK, SWDIO, D+ and D-
+# are dedicated balls; the die pad is VSS. nRESET is a function of P0.18, a
+# GPIO, and is not listed. (convention): GND, the exposed-pad names, VDD<n>,
+# VSS<n>, GND<n>.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
+
+[[non_gpio]]
+category = "supply"
+names = ["VDD", "VDDH", "VBUS", "DCC", "DCCH", "DEC1", "DEC2", "DEC3", "DEC4", "DEC5", "DEC6", "DECUSB"]
+patterns = ["VDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["VSS", "VSS_PA", "GND"]
+patterns = ["VSS_?\\d+", "GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "rf"
+names = ["ANT"]
+
+[[non_gpio]]
+category = "oscillator"
+names = ["XC1", "XC2"]
+description = "32 MHz crystal"
+
+[[non_gpio]]
+category = "debug"
+names = ["SWDCLK", "SWDIO"]
+description = "Dedicated SWD pins"
+
+[[non_gpio]]
+category = "usb"
+names = ["D+", "D-"]
+description = "Dedicated USB pins"

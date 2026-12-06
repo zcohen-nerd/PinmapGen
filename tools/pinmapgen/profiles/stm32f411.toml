@@ -18,9 +18,8 @@ allow_numeric    = false
 regex  = "GPIO([A-Z])(\\d+)"
 output = "P{0}{1}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
 [normalization.aliases]
 SWDIO = "PA13"
@@ -201,3 +200,43 @@ pins = { tx = "PA2", rx = "PA3" }
 name = "USB"
 instance = 1
 pins = { dp = "PA12", dm = "PA11" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: ST DS10314 Rev 8
+# (STM32F411xC/xE, January 2024), Table 8 pin definitions: VDD, VDDA, VBAT,
+# VCAP_1, VSS, VSSA (type S), NRST, and BOOT0 (type B, dedicated BOOT0 pin)
+# are dedicated pins. (convention): VCAP1, GND, the exposed-pad names,
+# VDD<n>, VSS<n>. First taken from the KiCad symbol
+# MCU_ST_STM32F4/STM32F411C_C-E_Ux.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
+
+[[non_gpio]]
+category = "supply"
+names = ["VDD", "VDDA", "VBAT", "VCAP1", "VCAP_1"]
+patterns = ["VDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["VSS", "VSSA", "GND"]
+patterns = ["VSS_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reset"
+names = ["NRST"]
+
+[[non_gpio]]
+category = "other"
+names = ["BOOT0"]
+description = "Dedicated boot-mode pin"

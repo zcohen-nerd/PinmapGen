@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.pinmapgen.diagnostics import DiagnosticCollector
 from tools.pinmapgen.mcu_profiles import PinCapability, PinInfo
 from tools.pinmapgen.profile_loader import TOMLProfile, _parse_capabilities
 from tools.pinmapgen.profile_registry import ProfileRegistry, registry
@@ -222,8 +223,15 @@ class TestRP2040TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("GP28"), "GP28")
 
     def test_bare_number(self):
-        self.assertEqual(self.profile.normalize_pin_name("0"), "GP0")
-        self.assertEqual(self.profile.normalize_pin_name("29"), "GP29")
+        # 0.6.0: only on explicit request (it may be a package pad).
+        with self.assertRaises(ValueError):
+            self.profile.normalize_pin_name("0")
+        self.assertEqual(
+            self.profile.normalize_pin_name("0", allow_numeric=True), "GP0"
+        )
+        self.assertEqual(
+            self.profile.normalize_pin_name("29", allow_numeric=True), "GP29"
+        )
 
     def test_io_format(self):
         self.assertEqual(self.profile.normalize_pin_name("IO5"), "GP5")
@@ -280,10 +288,11 @@ class TestSTM32G0TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("GPIOA0"), "PA0")
         self.assertEqual(self.profile.normalize_pin_name("GPIOB5"), "PB5")
 
-    def test_bare_port_pin(self):
-        """A0 → PA0 via the ([A-Z])(\\d+) pattern."""
-        self.assertEqual(self.profile.normalize_pin_name("A0"), "PA0")
-        self.assertEqual(self.profile.normalize_pin_name("B2"), "PB2")
+    def test_bare_port_pin_is_rejected(self):
+        """0.6.0: the ([A-Z])(\\d+) catch-all is gone - A0 is not PA0."""
+        for name in ("A0", "B2", "D13"):
+            with self.assertRaises(ValueError):
+                self.profile.normalize_pin_name(name)
 
     def test_aliases(self):
         self.assertEqual(self.profile.normalize_pin_name("SWDIO"), "PA13")
@@ -320,8 +329,16 @@ class TestESP32TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("IO2"), "GPIO2")
 
     def test_bare_number(self):
-        self.assertEqual(self.profile.normalize_pin_name("0"), "GPIO0")
-        self.assertEqual(self.profile.normalize_pin_name("36"), "GPIO36")
+        # 0.6.0: only on explicit request (it may be a module pad).
+        with self.assertRaises(ValueError):
+            self.profile.normalize_pin_name("36")
+        self.assertEqual(
+            self.profile.normalize_pin_name("0", allow_numeric=True), "GPIO0"
+        )
+        self.assertEqual(
+            self.profile.normalize_pin_name("36", allow_numeric=True),
+            "GPIO36",
+        )
 
     def test_aliases(self):
         self.assertEqual(self.profile.normalize_pin_name("VP"), "GPIO36")
@@ -362,13 +379,22 @@ class TestNRF52840TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("P1.08"), "P1_08")
 
     def test_aliases(self):
-        self.assertEqual(self.profile.normalize_pin_name("LED1"), "P0_13")
-        self.assertEqual(self.profile.normalize_pin_name("LED2"), "P0_14")
+        # nRESET is a function of P0.18 on the chip itself.
         self.assertEqual(self.profile.normalize_pin_name("NRST"), "P0_18")
+
+    def test_board_led_labels_are_refused(self):
+        # 0.6.0 corrective pass: LED1/LED2 are development-board labels
+        # (P0.13/P0.14 on the nRF52840 DK, P1.15/P1.10 on the Feather).
+        for label in ("LED1", "LED2", "led1"):
+            with self.subTest(label=label):
+                self.assertEqual(self.profile.resolve_pin(label).kind,
+                                 "rejected")
+                with self.assertRaises(ValueError):
+                    self.profile.normalize_pin_name(label)
 
     def test_case_insensitive(self):
         self.assertEqual(self.profile.normalize_pin_name("p0_13"), "P0_13")
-        self.assertEqual(self.profile.normalize_pin_name("led1"), "P0_13")
+        self.assertEqual(self.profile.normalize_pin_name("nrst"), "P0_18")
 
     def test_invalid_raises(self):
         with self.assertRaises(ValueError):
@@ -383,7 +409,7 @@ class TestNRF52840TOMLNormalization(unittest.TestCase):
 
 
 class TestATmega328PNormalization(unittest.TestCase):
-    """Test ATmega328P TOML profile with Arduino aliases."""
+    """Test ATmega328P TOML profile: port names and chip-level aliases."""
 
     def setUp(self):
         self.profile = TOMLProfile(_PROFILES_DIR / "atmega328p.toml")
@@ -392,14 +418,27 @@ class TestATmega328PNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("PB0"), "PB0")
         self.assertEqual(self.profile.normalize_pin_name("PD7"), "PD7")
 
-    def test_arduino_digital_aliases(self):
-        self.assertEqual(self.profile.normalize_pin_name("D0"), "PD0")
-        self.assertEqual(self.profile.normalize_pin_name("D13"), "PB5")
-        self.assertEqual(self.profile.normalize_pin_name("D8"), "PB0")
+    def test_arduino_digital_labels_are_refused(self):
+        # 0.6.0 corrective pass: D0-D13 are Arduino board labels, and the
+        # pin a label names depends on the board. They are refused with
+        # an explanation that names the Uno pin, never mapped.
+        for label, uno_pin in (("D0", "PD0"), ("D13", "PB5"), ("D8", "PB0")):
+            with self.subTest(label=label):
+                resolution = self.profile.resolve_pin(label)
+                self.assertEqual(resolution.kind, "rejected")
+                self.assertIsNone(resolution.pin)
+                self.assertIn(f"Arduino Uno {label} is {uno_pin}",
+                              resolution.detail)
+                with self.assertRaises(ValueError):
+                    self.profile.normalize_pin_name(label)
 
-    def test_arduino_analog_aliases(self):
-        self.assertEqual(self.profile.normalize_pin_name("A0"), "PC0")
-        self.assertEqual(self.profile.normalize_pin_name("A5"), "PC5")
+    def test_arduino_analog_labels_are_refused(self):
+        for label, uno_pin in (("A0", "PC0"), ("A5", "PC5")):
+            with self.subTest(label=label):
+                resolution = self.profile.resolve_pin(label)
+                self.assertEqual(resolution.kind, "rejected")
+                self.assertIn(f"Arduino Uno {label} is {uno_pin}",
+                              resolution.detail)
 
     def test_spi_aliases(self):
         self.assertEqual(self.profile.normalize_pin_name("SCK"), "PB5")
@@ -411,9 +450,10 @@ class TestATmega328PNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("SCL"), "PC5")
 
     def test_case_insensitive(self):
-        self.assertEqual(self.profile.normalize_pin_name("d0"), "PD0")
-        self.assertEqual(self.profile.normalize_pin_name("a0"), "PC0")
+        self.assertEqual(self.profile.normalize_pin_name("pd0"), "PD0")
+        self.assertEqual(self.profile.normalize_pin_name("pc0"), "PC0")
         self.assertEqual(self.profile.normalize_pin_name("sck"), "PB5")
+        self.assertEqual(self.profile.resolve_pin("d0").kind, "rejected")
 
 
 # ============================================================================
@@ -584,9 +624,19 @@ class TestCanonicalPinmap(unittest.TestCase):
 
     def test_atmega328p_canonical_pinmap(self):
         profile = TOMLProfile(_PROFILES_DIR / "atmega328p.toml")
-        nets = {"LED": ["D13"]}  # Arduino alias → PB5
+        nets = {"LED": ["PB5"]}
         canonical = profile.create_canonical_pinmap(nets)
         self.assertEqual(canonical["pins"]["LED"], ["PB5"])
+
+    def test_atmega328p_board_label_is_not_mapped(self):
+        # 0.6.0 corrective pass: D13 used to become PB5 (the Uno's D13).
+        profile = TOMLProfile(_PROFILES_DIR / "atmega328p.toml")
+        collector = DiagnosticCollector()
+        canonical = profile.create_canonical_pinmap(
+            {"LED": ["D13"], "BTN": ["PD2"]}, collector=collector,
+        )
+        self.assertEqual(canonical["pins"], {"BTN": ["PD2"]})
+        self.assertEqual(collector.codes(), ["E205"])
 
 
 # ============================================================================
@@ -608,7 +658,11 @@ class TestNewProfiles(unittest.TestCase):
     def test_esp32s3_normalization(self):
         profile = self._load("esp32s3")
         self.assertEqual(profile.normalize_pin_name("IO21"), "GPIO21")
-        self.assertEqual(profile.normalize_pin_name("1"), "GPIO1")
+        with self.assertRaises(ValueError):
+            profile.normalize_pin_name("1")
+        self.assertEqual(
+            profile.normalize_pin_name("1", allow_numeric=True), "GPIO1"
+        )
 
     def test_esp32c3_pin_count(self):
         profile = self._load("esp32c3")
@@ -753,7 +807,13 @@ pins = {}
             toml_path.write_bytes(content)
             profile = TOMLProfile(toml_path)
             self.assertEqual(len(profile.pins), 4)
-            self.assertEqual(profile.normalize_pin_name("0"), "P0")
+            # The profile permits numeric names; the caller must still
+            # ask for that interpretation (0.6.0).
+            with self.assertRaises(ValueError):
+                profile.normalize_pin_name("0")
+            self.assertEqual(
+                profile.normalize_pin_name("0", allow_numeric=True), "P0"
+            )
             self.assertEqual(profile.normalize_pin_name("P3"), "P3")
         finally:
             shutil.rmtree(tmpdir)

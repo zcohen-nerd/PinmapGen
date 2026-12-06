@@ -24,15 +24,20 @@ output = "P{0}{1:02}"
 regex  = "P([A-Z])(\\d+)"
 output = "P{0}{1:02}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1:02}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
+# Debug-port names of the SAM D51 itself (one pin each).
 [normalization.aliases]
-SDA  = "PA12"
-SCL  = "PA13"
 SWCLK = "PA30"
 SWDIO = "PA31"
+
+# (0.6.0 corrective pass) SDA and SCL are refused, not mapped: on a
+# SAM D51 the I2C signals can be routed to several SERCOM pads, and
+# boards differ. Earlier versions mapped them to PA12 / PA13.
+[normalization.rejected]
+SDA = "SDA is a board label on SAM D51 designs: the I2C signals can be routed to several SERCOM pads, so the name does not identify one pin. Use the port pin name from the board's schematic (for example PA12)"
+SCL = "SCL is a board label on SAM D51 designs: the I2C signals can be routed to several SERCOM pads, so the name does not identify one pin. Use the port pin name from the board's schematic (for example PA13)"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -236,3 +241,37 @@ pins = { dp = "PA25", dm = "PA24" }
 name = "DAC"
 instance = 0
 pins = { ch0 = "PA02", ch1 = "PA05" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: Microchip
+# DS60001507N (SAM D5x/E5x Family): VDDIO, VDDANA, VDDCORE, VSW, GND, GNDANA
+# and RESETN are dedicated pins (pinout and signal description sections).
+# (convention): RESET, the exposed-pad names, VDDIO<n>, GND<n>. First taken
+# from the KiCad symbol MCU_Microchip_SAMD/ATSAMD51J18A-A.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
+
+[[non_gpio]]
+category = "supply"
+names = ["VDDANA", "VDDIO", "VDDCORE", "VSW"]
+patterns = ["VDDIO_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND", "GNDANA"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reset"
+names = ["RESET", "RESETN"]

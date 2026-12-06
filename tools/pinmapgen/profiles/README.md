@@ -64,8 +64,9 @@ range        = { prefix = "P", start = 0, end = 15 }
 capabilities = ["gpio"]
 ```
 
-That's it — 14 lines. PinmapGen will normalise `GPIO5` → `P5`, accept bare
-`5` → `P5`, validate pin assignments, and emit all output formats.
+That's it — 14 lines. PinmapGen will normalise `GPIO5` → `P5`, validate
+pin assignments, and emit all output formats. A bare `5` is accepted as
+`P5` only when the user also passes `--allow-numeric-pins` (see below).
 
 ### Full profile schema
 
@@ -81,7 +82,10 @@ family       = "custom"          # Optional family tag
 # ── Pin name normalisation ────────────────────────────────────────────────
 [normalization]
 canonical_prefix = "P"           # Prefix for canonical pin names
-allow_numeric    = true          # Accept bare numbers ("0" → "P0")
+allow_numeric    = true          # Bare numbers CAN be read as pins ("0" → "P0").
+                                 # Only used when the user passes
+                                 # --allow-numeric-pins; otherwise a bare
+                                 # number is error E202 (it may be a pad number).
 
 # Regex patterns (tried in order, first match wins).
 # Capture groups → {0}, {1}, … in output template.
@@ -91,10 +95,21 @@ allow_numeric    = true          # Accept bare numbers ("0" → "P0")
 regex  = "GPIO(\\d+)"
 output = "P{0}"
 
-# Direct name aliases (keys are matched case-insensitively).
+# Direct name aliases (keys are matched case-insensitively). Only for a
+# name that is a function of exactly one pin of the chip on every board and
+# package (a debug or reset function, a fixed analog channel). Never for a
+# board label - see "rejected" below.
 [normalization.aliases]
-RESET = "P0"
-LED   = "P13"
+SWDIO = "P13"
+
+# Names that must NOT be guessed: the value is the explanation shown to the
+# user (error E205). Use it for a name that means different pins on
+# different packages or boards - D13, A0, LED, BUILTIN and other
+# development-board labels belong here, with the pin the label has on a
+# named reference board, so the user knows what to write instead.
+[normalization.rejected]
+ADC0 = "ADC channel names differ between packages; name the GPIO instead"
+LED  = "LED is a board label, not a pin name; on the Example board it is P13"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -131,7 +146,58 @@ pins     = { tx = "P1", rx = "P0" }
 name     = "SPI"
 instance = 0
 pins     = { mosi = "configurable", miso = "configurable", sck = "configurable" }
+
+# ── Non-GPIO pins of the schematic symbol (0.6.0+) ────────────────────────
+# Pins that exist on the MCU's symbol but are not firmware-controlled GPIOs.
+# A netlist row for one of them is accounted for (kind "non_gpio" in
+# pinmap.json) instead of failing as an unknown pin. List only dedicated
+# pins here - a multifunction pin that can be a GPIO belongs in [pins].
+# category: supply, ground, exposed_pad, oscillator, reference, reset, debug,
+#           usb, flash, rf, no_connect, board_power, other
+[[non_gpio]]
+category = "supply"
+names    = ["VDD", "VDDA"]
+patterns = ["VDD_?\\d+"]          # optional regexes (full match)
+
+# A pin that is normally something else but that the chip can also drive as
+# a GPIO (flash pins, USB pins) may be listed only with a gpio_capable
+# note. Every use of such a pin is then reported (I204) with this text, so
+# a design that does use it as a GPIO is not left out without a word.
+[[non_gpio]]
+category     = "flash"
+names        = ["QSPI_SS"]
+gpio_capable = "QSPI_SS normally selects the flash; the chip can also use it as a GPIO."
 ```
+
+Rules for `[[non_gpio]]` (they are what keeps a connection from vanishing):
+
+- List a name only if the manufacturer's pin table shows it is never a
+  GPIO, and say in a comment which document and table that is.
+- A pin that is a GPIO with an extra function (a reset or crystal function
+  on a port pin) is **not** a non-GPIO pin. Leave it out; its port name
+  resolves, and a symbol name such as `PC6/RESET` resolves to the port pin.
+- Pins that exist only on a board or module (`VBUS`, `VSYS`, `3V3_EN`) go
+  in category `board_power`, never in `supply`.
+- Do not add a name because a net of that name is usually a rail. Pins are
+  classified by pin name only, never by net name.
+
+### What happens to a pin name
+
+For every connection of the MCU, PinmapGen looks the name up in this order
+and never guesses beyond it:
+
+1. a name listed in `[normalization.rejected]` → error `E205`
+2. a canonical pin name, an alias, or a `[[normalization.patterns]]` match
+   → that GPIO
+3. a `[[non_gpio]]` name or pattern → accounted for, not in the pin map
+4. a bare number → error `E202`, or the GPIO with that number when the
+   user passed `--allow-numeric-pins` and the profile allows it
+5. a compound symbol name such as `GPIO5/SDA` or `PA5_ADC` whose parts name
+   exactly one pin → that GPIO, with notice `N202`; more than one → `E204`
+6. anything else → error `E201`
+
+Canonical pin names must start with a letter and contain only letters,
+digits and underscores, because they are written into generated code.
 
 ### Capability values
 

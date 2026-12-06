@@ -5,10 +5,10 @@
 
 // Writes the same CSV format as PinmapGen.ulp's automatic export:
 // the Pin column carries the SYMBOL pin name (GP4, PA0, GPIO15...),
-// never the package pad number - pad 2 of an RP2040 is GPIO0, and the
-// CLI reads a bare "2" as GP2, which would be a plausible but wrong
-// pinmap. The physical pad goes into the extra Pad column, which the
-// CLI ignores.
+// never the package pad number - pad 2 of an RP2040 is GPIO0, not GP2,
+// and the CLI rejects a bare number in the Pin column for exactly that
+// reason. The physical pad goes into the separate Pad column, which the
+// CLI records as provenance only.
 
 // Escape a CSV field value: double any embedded quotes so a quote in a
 // net name cannot corrupt the row.

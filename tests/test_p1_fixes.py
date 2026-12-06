@@ -8,6 +8,8 @@ Covers:
 - Multi-pin nets are flagged in MicroPython/Arduino constant comments.
 """
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -48,7 +50,7 @@ class TestEmitJsonDoesNotMutate(unittest.TestCase):
 
 
 class TestStrictExitCode(unittest.TestCase):
-    """--strict must fail the CLI on validation errors or dropped pins."""
+    """Errors fail the CLI with exit 3 - with or without --strict (0.6.0)."""
 
     def _run_cli(self, csv_content, *extra_args):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -78,8 +80,9 @@ class TestStrictExitCode(unittest.TestCase):
             "RP2040,U1,GP4,SIG_B\n"
         )
         result, json_written = self._run_cli(csv, "--strict")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("Strict mode", result.stderr)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("ERROR [E301]", result.stderr)
+        self.assertIn("Validation FAILED", result.stderr)
         self.assertFalse(json_written, "no output should be written")
 
     def test_dropped_pin_fails_strict(self):
@@ -89,18 +92,32 @@ class TestStrictExitCode(unittest.TestCase):
             "RP2040,U1,GP4,LED\n"
         )
         result, json_written = self._run_cli(csv, "--strict")
-        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("ERROR [E201]", result.stderr)
         self.assertFalse(json_written)
 
-    def test_duplicate_pin_passes_without_strict(self):
+    def test_dropped_pin_fails_without_strict(self):
+        # Before 0.6.0 this exited 0 with the pin silently left out.
+        csv = (
+            "Component,RefDes,Pin,Net\n"
+            "RP2040,U1,NOT_A_PIN_99,MYSTERY\n"
+            "RP2040,U1,GP4,LED\n"
+        )
+        result, json_written = self._run_cli(csv)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertFalse(json_written)
+
+    def test_duplicate_pin_fails_without_strict(self):
+        # Before 0.6.0 this exited 0 and wrote files for a shorted pin.
         csv = (
             "Component,RefDes,Pin,Net\n"
             "RP2040,U1,GP4,SIG_A\n"
             "RP2040,U1,GP4,SIG_B\n"
         )
         result, json_written = self._run_cli(csv)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(json_written)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("ERROR [E301]", result.stderr)
+        self.assertFalse(json_written)
 
     def test_clean_netlist_passes_strict(self):
         csv = (
@@ -131,7 +148,11 @@ class TestWatchRegistryMcus(unittest.TestCase):
 
 
 class TestMultiPinAnnotations(unittest.TestCase):
-    """Multi-pin nets must be flagged in generated code comments."""
+    """A multi-pin net gets one indexed constant per pin (0.6.0).
+
+    Before 0.6.0 the net's constant took whichever pin came first in the
+    input and the others were only mentioned in a comment.
+    """
 
     @staticmethod
     def _canonical(mcu, pins):
@@ -154,18 +175,40 @@ class TestMultiPinAnnotations(unittest.TestCase):
             "esp32", {"I2C_SDA": ["GPIO4", "GPIO21"], "LED": ["GPIO5"]}
         )
         code = generate_micropython_with_roles(cd)
-        self.assertIn("net also connects to GPIO21", code)
-        # Single-pin nets are not flagged.
-        for line in code.splitlines():
-            if line.startswith("LED ="):
-                self.assertNotIn("also connects", line)
+        lines = code.splitlines()
+        self.assertTrue(any(ln.startswith("I2C_SDA_1 = 4 ") for ln in lines))
+        self.assertTrue(any(ln.startswith("I2C_SDA_2 = 21 ") for ln in lines))
+        # No single constant pretends the net is one pin.
+        self.assertFalse(any(ln.startswith("I2C_SDA =") for ln in lines))
+        # Single-pin nets are unaffected.
+        self.assertTrue(any(ln.startswith("LED = 5 ") for ln in lines))
+        compile(code, "pinmap_micropython.py", "exec")
 
     def test_arduino_flags_multi_pin_net(self):
         cd = self._canonical(
             "esp32", {"I2C_SDA": ["GPIO4", "GPIO21"], "LED": ["GPIO5"]}
         )
         header = generate_arduino_with_roles(cd)
-        self.assertIn("net also connects to GPIO21", header)
+        self.assertIn("#define I2C_SDA_1 4 ", header)
+        self.assertIn("#define I2C_SDA_2 21 ", header)
+        self.assertNotIn("#define I2C_SDA ", header)
+        self.assertIn("#define LED 5 ", header)
+
+    def test_indexed_constants_do_not_depend_on_input_order(self):
+        from tools.pinmapgen.profile_registry import registry
+
+        profile = registry.get_profile("esp32")
+        headers = []
+        for order in (["GPIO21", "GPIO4"], ["GPIO4", "GPIO21"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                canonical = profile.create_canonical_pinmap(
+                    {"I2C_SDA": order}
+                )
+            self.assertEqual(canonical["pins"]["I2C_SDA"], ["GPIO4", "GPIO21"])
+            headers.append(generate_arduino_with_roles(canonical))
+        self.assertEqual(headers[0], headers[1])
+        self.assertIn("#define I2C_SDA_1 4 ", headers[0])
+        self.assertIn("#define I2C_SDA_2 21 ", headers[0])
 
 
 if __name__ == "__main__":

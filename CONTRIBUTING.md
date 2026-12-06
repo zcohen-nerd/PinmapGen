@@ -218,15 +218,18 @@ read `__version__` — none of them carry a literal.
 1. Bump `[project] version` in `pyproject.toml` **and** `_FALLBACK_VERSION` in
    `tools/pinmapgen/__init__.py` to the same value (a test and the release
    workflow both enforce that they match).
-2. Make sure `main` is green (`python -m pytest`).
-3. Pick the next **unused** tag — never reuse or move a published tag. If a tag
+2. Give the version its section in `CHANGELOG.md` (`## [X.Y.Z] - date`; replace
+   `Unreleased` with the release date). The workflow refuses a version that has
+   no such section, and uses that section as the release notes.
+3. Make sure `main` is green (`python -m pytest`).
+4. Pick the next **unused** tag — never reuse or move a published tag. If a tag
    exists without a matching release (e.g. `v0.5.1`), skip it and use the next
    number.
-4. Tag and push:
+5. Tag and push (with the real version in place of `X.Y.Z`):
 
    ```bash
-   git tag v0.5.2
-   git push origin v0.5.2
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
    ```
 
 The workflow **refuses to build any release asset** unless the Git tag, the

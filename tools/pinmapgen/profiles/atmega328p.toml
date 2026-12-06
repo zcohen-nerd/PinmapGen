@@ -18,39 +18,53 @@ allow_numeric    = false
 regex  = "GPIO([A-Z])(\\d+)"
 output = "P{0}{1}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
-# Arduino digital pin aliases → AVR port pins
+# Alternate-function names of the ATmega328P itself. Each names exactly
+# one pin of this device (it has one SPI and one TWI), so they are
+# accepted. Source: Microchip DS40002061B, section 5.1 "Pin Descriptions"
+# and the "Alternate Functions of Port B / Port C" tables.
 [normalization.aliases]
-D0  = "PD0"
-D1  = "PD1"
-D2  = "PD2"
-D3  = "PD3"
-D4  = "PD4"
-D5  = "PD5"
-D6  = "PD6"
-D7  = "PD7"
-D8  = "PB0"
-D9  = "PB1"
-D10 = "PB2"
-D11 = "PB3"
-D12 = "PB4"
-D13 = "PB5"
-A0  = "PC0"
-A1  = "PC1"
-A2  = "PC2"
-A3  = "PC3"
-A4  = "PC4"
-A5  = "PC5"
 SCK  = "PB5"
 MISO = "PB4"
 MOSI = "PB3"
 SS   = "PB2"
 SDA  = "PC4"
 SCL  = "PC5"
-LED  = "PB5"
+
+# (0.6.0 corrective pass) Board labels are refused, not mapped. A label
+# such as D13 or A0 belongs to a development board and its firmware
+# core, not to the MCU: the same label is a different pin on another
+# board. PinmapGen has no way to be told which board a schematic is
+# for, so it does not choose one. Each entry names the pin the label
+# has on the reference board where a core variant file establishes it.
+# A symbol pin that also carries the port name ("PB5/D13") still
+# resolves through the port name.
+# Source for the Arduino Uno pins: Arduino AVR core 1.8.8,
+# variants/standard/pins_arduino.h.
+[normalization.rejected]
+D0  = "D0 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D0 is PD0)"
+D1  = "D1 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D1 is PD1)"
+D2  = "D2 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D2 is PD2)"
+D3  = "D3 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D3 is PD3)"
+D4  = "D4 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D4 is PD4)"
+D5  = "D5 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D5 is PD5)"
+D6  = "D6 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D6 is PD6)"
+D7  = "D7 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D7 is PD7)"
+D8  = "D8 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D8 is PB0)"
+D9  = "D9 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D9 is PB1)"
+D10 = "D10 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D10 is PB2)"
+D11 = "D11 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D11 is PB3)"
+D12 = "D12 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D12 is PB4)"
+D13 = "D13 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno D13 is PB5)"
+A0  = "A0 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A0 is PC0)"
+A1  = "A1 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A1 is PC1)"
+A2  = "A2 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A2 is PC2)"
+A3  = "A3 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A3 is PC3)"
+A4  = "A4 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A4 is PC4)"
+A5  = "A5 is an Arduino board label, not an ATmega328P pin name, and the pin it names depends on the board. Use the port pin name (on the Arduino Uno A5 is PC5)"
+LED = "LED is a board label, not an ATmega328P pin name; boards connect their LED to different pins. Use the port pin name (on the Arduino Uno the built-in LED is on PB5)"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -191,3 +205,38 @@ pins = { tx = "PD1", rx = "PD0" }
 name = "ADC"
 instance = 0
 pins = { ch0 = "PC0", ch1 = "PC1", ch2 = "PC2", ch3 = "PC3", ch4 = "PC4", ch5 = "PC5" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only pins that
+# are never a GPIO belong here, with one exception: a pin that is normally
+# something else but that the MCU can also drive as a GPIO is listed in a
+# group with a gpio_capable note, and every use of it is reported (I204).
+# Checked on 2026-12-06 (0.6.0 corrective pass) against: Microchip
+# DS40002061B (ATmega48A/PA/88A/PA/168A/PA/328/P, 2020), section 1.1 Pin
+# Descriptions: VCC, GND, AVCC and AREF are dedicated pins. PC6/RESET and
+# PB6/PB7 (XTAL1/XTAL2) are port pins on this device, so RESET and XTAL
+# names are not listed here. (convention): AGND, the exposed-pad names,
+# VCC<n>, GND<n>.
+# Names marked (convention) are schematic-symbol spellings that the
+# manufacturer does not use; they are accepted because none of them is the
+# name of a GPIO-capable pin in the document above.
+
+[[non_gpio]]
+category = "supply"
+names = ["VCC", "AVCC"]
+patterns = ["VCC_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND", "AGND"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reference"
+names = ["AREF"]

@@ -21,6 +21,20 @@ ATSAMD21, and ATSAMD51 — run `--list-mcus` for the live list with
 descriptions. Adding a new MCU means writing a small TOML file (no
 code); see [extending.md](extending.md).
 
+A profile describes the chip, not a development board: pin names must be
+the chip's own (`PB5`, not `D13`), and the Arduino header is not available
+for nRF52840 and ATSAMD51 because PinmapGen has no verified Arduino pin
+numbers for boards with those chips.
+
+### How does PinmapGen know I picked the right MCU?
+
+Only from the part's name in the input (the `Component` column, or the
+device name and value in an EAGLE schematic). If it contains another
+chip's part number, the run stops; if it contains none that PinmapGen
+recognises, you are told that the choice was not checked. It does not
+inspect the package, the pin count or the pin names. See
+[diagnostics.md](diagnostics.md#is-this-the-right-mcu-profile).
+
 ### Does it need internet access?
 
 No. PinmapGen is stdlib-only and runs entirely offline.
@@ -52,7 +66,9 @@ Both produce the same output.
 ### How do I update pin assignments after a schematic change?
 
 Re-export the CSV (or rerun the ULP) and regenerate. The output files are
-overwritten in place — there's no merge step. If you use the file watcher
+replaced as one complete set — there's no merge step, and a run that fails
+leaves the previous files untouched (and flags them with
+`pinmaps/LAST_RUN_FAILED.txt`). If you use the file watcher
 (`tools.pinmapgen.watch`), regeneration happens automatically when the CSV
 changes.
 
@@ -128,7 +144,8 @@ It's a backward-compatibility shim from before the profile registry existed.
 It now delegates to the same TOML profile the CLI uses
 (`tools/pinmapgen/profiles/rp2040.toml`), so there is a single source of pin
 data. Use `profile_registry.registry.get_profile(...)` for new work — the
-shim is deprecated and scheduled for removal in v0.2.0.
+shim is deprecated. It still ships in 0.6.0 and will be removed before
+1.0.0 (no earlier than 0.8.0).
 
 ---
 
@@ -165,10 +182,10 @@ stdlib-only):
     --mcu rp2040 --mcu-ref U1 --out-root generated --strict
 ```
 
-`--strict` fails the build on validation errors or dropped pins. A
-`git diff --exit-code` drift gate only works on generated outputs that
-are committed to git (the root-level `pinmaps/` and `firmware/` outputs
-are gitignored, so diffing them never fails).
+Errors always fail the build (exit 3); `--strict` makes warnings fail it
+too. A `git diff --exit-code` drift gate only works on generated outputs
+that are committed to git (the root-level `pinmaps/` and `firmware/`
+outputs are gitignored, so diffing them never fails).
 
 ### Can I customize the output formats?
 

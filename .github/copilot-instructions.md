@@ -141,19 +141,20 @@ Tests build their inputs inline (temp CSVs written in setUp) rather than from ch
 ### Editing Emitters
 - Every emitter auto-creates output directories via `output_path.parent.mkdir(parents=True, exist_ok=True)`.
 - Emitters that use role analysis import from `roles.py` and call `analyze_roles()`.
-- Pin constants use `_sanitize_net_name()` (shared pattern: strip non-alnum, uppercase, no leading digits).
+- Pin constants come from `naming.py` (`sanitize_net_name`, `identifier_map`); free text echoed into comments goes through `naming.comment_text`.
+- Emitters write only to the path they are given (the transaction's staging area); `transaction.py` verifies and publishes the set.
 - MicroPython literals: `GP<n>` → bare int; `GPIO<n>` → quoted string; `P<port><n>` → quoted string.
-- Arduino defines: always extract numeric part from pin name for `#define` value.
+- Arduino defines: `emit_arduino.arduino_pin_value()` returns the value or `None`; an unrepresentable pin is error E401 (never a placeholder number).
 
 ### Editing Parsers
-- `bom_csv.py` validates required columns `{Net, Pin, Component, RefDes}` and raises `ValueError` on mismatch.
-- `eagle_sch.py` validates EAGLE XML structure (root tag `eagle`, `drawing/schematic` section).
-- Both return `dict[str, list[str]]` mapping net names to pin lists.
+- `bom_csv.read_connections()` / `eagle_sch.read_connections()` return a list of `Connection` records and report every problem to the run's `DiagnosticCollector` (`diagnostics.py`); fatal conditions raise `PinmapGenError`.
+- Required CSV columns are `Net`, `Pin`, `RefDes` (`Component` optional); a pad-number column is kept separate from the pin name and never used to choose a GPIO.
+- The legacy `parse_csv` / `get_mcu_nets` wrappers still return `dict[str, list[str]]`.
 
 ### Editing Normalization / Profiles
 - `normalize.py`'s `RP2040Profile` is a backward-compatibility shim that delegates to the TOML profile registry; the real pin data lives in `profiles/*.toml`.
 - `mcu_profiles.py` `create_canonical_pinmap()` handles: normalization → validation → diff-pair detection → role inference → canonical dict assembly.
-- Validation prints errors/warnings and records them in metadata; the CLI's `--strict` flag turns validation errors (pin conflicts) and dropped pins into exit code 2.
+- Every finding is a typed diagnostic with a stable code (see `docs/diagnostics.md`). ERROR blocks the run (exit 3, nothing written); `--strict` also blocks WARNING; exit 2 is reserved for command-line usage errors.
 
 ### Testing
 - Tests use `unittest.TestCase` (not pytest fixtures).

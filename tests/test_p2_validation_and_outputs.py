@@ -81,7 +81,7 @@ class TestValidationTaxonomy(unittest.TestCase):
 
 
 class TestStrictExitCodes(unittest.TestCase):
-    """--strict fails on errors only, never on advisories (P2.2)."""
+    """0.6.0 policy: errors always block; --strict also blocks warnings."""
 
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -89,7 +89,9 @@ class TestStrictExitCodes(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.temp_dir)
 
-    def _run_strict(self, body: str) -> subprocess.CompletedProcess:
+    def _run_strict(
+        self, body: str, *, strict: bool = True,
+    ) -> subprocess.CompletedProcess:
         csv_path = Path(self.temp_dir) / "netlist.csv"
         csv_path.write_text(
             "Net,Pin,Component,RefDes\n" + body, encoding="utf-8"
@@ -99,31 +101,51 @@ class TestStrictExitCodes(unittest.TestCase):
                 sys.executable, "-m", "tools.pinmapgen.cli",
                 "--csv", str(csv_path), "--mcu", "rp2040",
                 "--mcu-ref", "U1", "--out-root", self.temp_dir,
-                "--strict",
+                *(["--strict"] if strict else []),
             ],
             check=False,
             capture_output=True,
             text=True,
         )
 
-    def test_advisories_pass_strict(self):
-        """Active-low names, fanned-out nets, and rails exit 0."""
-        result = self._run_strict(
-            "RESET_N,GP5,RP2040,U1\n"
-            "SENSOR_BUS,GP8,RP2040,U1\n"
-            "SENSOR_BUS,GP9,RP2040,U1\n"
-            "VIN,GP10,RP2040,U1\n"
-        )
+    _ADVISORY_BODY = (
+        "RESET_N,GP5,RP2040,U1\n"
+        "SENSOR_BUS,GP8,RP2040,U1\n"
+        "SENSOR_BUS,GP9,RP2040,U1\n"
+        "VIN,GP10,RP2040,U1\n"
+    )
+
+    def test_warnings_pass_without_strict(self):
+        """Fanned-out nets and rails are warnings: exit 0 by default."""
+        result = self._run_strict(self._ADVISORY_BODY, strict=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        # The fanned-out net is still surfaced as a warning.
-        self.assertIn("fine for a shared bus", result.stderr)
+        self.assertIn("WARNING [W305] Net 'SENSOR_BUS'", result.stderr)
+        self.assertIn("WARNING [W303]", result.stderr)
+        self.assertTrue(
+            (Path(self.temp_dir) / "pinmaps" / "pinmap.json").exists()
+        )
+
+    def test_warnings_block_strict(self):
+        """--strict turns the same warnings into exit 3, no output."""
+        result = self._run_strict(self._ADVISORY_BODY)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("warnings are blocking under --strict", result.stderr)
+        self.assertFalse(
+            (Path(self.temp_dir) / "pinmaps" / "pinmap.json").exists()
+        )
+
+    def test_active_low_names_pass_strict(self):
+        """RESET_N is an active-low name, not a finding: clean under strict."""
+        result = self._run_strict("RESET_N,GP5,RP2040,U1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("WARNING", result.stderr)
 
     def test_conflict_fails_strict(self):
         result = self._run_strict(
             "NET_A,GP5,RP2040,U1\n"
             "NET_B,GP5,RP2040,U1\n"
         )
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.returncode, 3)
         self.assertIn("used by multiple nets", result.stderr)
 
 

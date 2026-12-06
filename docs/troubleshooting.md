@@ -73,12 +73,25 @@ the columns that were found.
 - For hand-made CSVs, rename the offending header to one of the accepted
   spellings.
 
-### Empty or partial output
+### No output, or output that did not change
 
-- Verify the MCU reference designator matches the schematic exactly.
-- Check `pinmaps/pinmap.json` to see which nets were parsed.
-- If the Markdown tables are empty, the source export likely omitted nets for
-  that MCU.
+PinmapGen writes all files of a run together or none of them.
+
+- Exit code 3 (`Validation FAILED ... No output files were written`): the
+  messages above that line say why. Fix them, or rerun with
+  `--allow-errors` to get inspectable (INVALID) files in
+  `<out-root>/pinmapgen-invalid/`.
+- Exit code 1: the input, profile or output directory could not be used
+  (wrong `--mcu-ref`, unreadable file, read-only output file, another run
+  in progress, …).
+- If older files are still in the output folder after a failed run, they
+  are from the **earlier** run. PinmapGen says so and leaves
+  `pinmaps/LAST_RUN_FAILED.txt` next to them until a run succeeds.
+- A pin you expected is missing from the firmware files: look at
+  `connections` in `pinmaps/pinmap.json`. Supply, ground, USB and similar
+  pins are listed there as `non_gpio` and are intentionally not constants.
+
+See [diagnostics.md](diagnostics.md) for every code.
 
 ---
 
@@ -142,12 +155,11 @@ error: 'PIN_XYZ' was not declared in this scope
 
 - The emitters use the GPIO number, not the physical package pin number.
 - Check the input side too: the CSV's `Pin` column must hold logical pin
-  names (`GP15`, `GPIO4`, `PA0`). A bare number like `2` is interpreted
-  as *GPIO 2* — and the CLI prints a warning when it does — but many CAD
-  exports put the physical *pad* number there, which produces a
-  plausible-looking pinmap that is wrong on nearly every pin (pad 2 of
-  an RP2040 is GPIO 0). The Fusion ULP exports symbol pin names for
-  exactly this reason.
+  names (`GP15`, `GPIO4`, `PA0`). Many CAD exports put the physical *pad*
+  number there, and pad 2 of an RP2040 is GPIO 0 — so a bare number is
+  refused (`E202`) instead of being read as a GPIO number. Only pass
+  `--allow-numeric-pins` if the column really holds GPIO numbers. The
+  Fusion ULP exports symbol pin names for exactly this reason.
 - Compare the generated output against `pinmaps/pinmap.json` and the MCU
   datasheet.
 
@@ -161,47 +173,118 @@ error: 'PIN_XYZ' was not declared in this scope
 
 ## Validation messages
 
-These are the exact messages the tool prints. **Errors** fail `--strict`
-(exit 2, no output written); **warnings** are advisory and never block
-generation.
+The most common messages. Each is printed with its code, e.g.
+`ERROR [E301] Pin GP9 used by multiple nets: 'A' and 'B'`. **Errors** stop
+the run (exit 3, no output written); **warnings** let it finish and only
+stop it under `--strict`. The complete list is in
+[diagnostics.md](diagnostics.md#diagnostic-codes).
 
-### Error: "Pin ... used by multiple nets: '...' and '...'"
+### E301: "Pin ... used by multiple nets: '...' and '...'"
 
 Two signals share one MCU pin — always a genuine conflict. Fix the
 schematic or CSV.
 
-### Warning: "Net '...' connects to multiple pins [...]"
+### E201: "Pin '...' on net '...' is not a known <MCU> pin name; the connection was not mapped"
 
-One net touches several MCU pins. Fine for a shared bus; otherwise check
-the routing. (Recognized power/ground rail names are not flagged.)
+The pin column holds a name the MCU profile does not have. Use the MCU's
+own pin name (`python -m tools.pinmapgen.cli profiles check <mcu>` lists
+them). If it is a pin of the symbol that firmware does not need and
+PinmapGen does not know, exclude it explicitly with `--ignore-pin NAME`.
 
-### Warning: "Potential lonely differential pair: '...' has no partner"
+### E205: "Pin name 'D13' ... is not accepted ... is an Arduino board label"
+
+The pin column holds a board label (`D13`, `A0`, `LED1`, `SDA` on a SAMD
+board) instead of the chip's pin name. Which pin a label stands for depends
+on the board, so PinmapGen does not choose one. The message names the pin
+on the reference board — "on the Arduino Uno D13 is PB5" — write that name
+if your board is wired like the reference board, or the pin your board
+really uses. Versions before 0.6.0 accepted these labels; the
+[migration guide](releases/0.6.0/MIGRATION_GUIDE.md) lists what each one
+used to mean.
+
+### E206: "--ignore-pin was refused for pin '...'"
+
+`--ignore-pin` named a pin that PinmapGen recognises as a GPIO of the MCU.
+It only leaves out names it does *not* recognise. Remove the option; if the
+signal really must not be in the pin map, disconnect it or rename the net
+in the schematic so that the pin map and the schematic agree.
+
+### E303: "The input describes U1 as '...', which names ..., but the selected profile is '...'"
+
+The part's name says it is a different chip from the MCU type you chose.
+Either `--mcu` is wrong, `--mcu-ref` points at the wrong part, or the part
+is misnamed in the schematic — the message suggests which. There is no
+option to skip this check; correct whichever of the three is wrong.
+
+### E402: "The Arduino header ... cannot be generated for NRF52840"
+
+PinmapGen has no verified Arduino pin numbers for nRF52840 boards. Run
+again with `--no-arduino` (in the Fusion dialog, untick **Arduino**); the
+MicroPython, Markdown, Mermaid and JSON outputs are generated as usual. In
+Arduino code, use the pin names your board's core defines.
+
+### N302: "... could not be checked against the schematic"
+
+Not an error. The input does not contain a part number PinmapGen
+recognises for the selected part (no `Component` column, or text such as
+`U1` or a board name), so nothing confirmed that `--mcu` is right. Check it
+yourself, or put the chip's part number in the component name.
+
+### E202: "Pin '...' on net '...' is a bare number"
+
+See [Pin numbers look wrong](#pin-numbers-look-wrong).
+
+### E101 / E102 / E103: malformed CSV record
+
+A row has an unbalanced double quote, more fields than the header, or no
+net/pin. The message names the line. Before 0.6.0 such rows could be
+dropped or merged silently; now the run stops.
+
+### E401: "... has no Arduino pin number for <MCU>"
+
+The Arduino header cannot represent that pin. Move the signal, or skip the
+header with `--no-arduino`.
+
+### W305: "Net '...' connects to N MCU pins (...)"
+
+One net touches several MCU pins. The firmware files define `NET_1`,
+`NET_2`, … (in pin order) and no plain `NET` constant. Fine for a
+deliberately shared signal; otherwise check the routing.
+
+### W306: "Potential lonely differential pair: '...' has no partner"
 
 A pair-style net (`X_DP`, `X_P`, `CAN_H`, `USB_D+`, …) has no matching
 partner net. Connect and name both halves. Active-low signals like
 `RESET_N` or `CS_N` are deliberately *not* flagged.
 
-### Warning: "GPIOxx is a boot strapping pin" (and similar special-pin notes)
+### W301: "GPIOxx is a boot strapping pin" (and similar special-pin notes)
 
 The pin has a special job on your chip (boot strapping, flash voltage,
 default console, not bonded on your module, …). Double-check the pin is
 safe for your signal or move it.
 
-### Warning: "... is input-only, but net role '...' implies an output"
+### W304: "... is input-only, but net role '...' implies an output"
 
 The pin has no output driver (e.g. ESP32 GPIO34–39) and the net's name
 suggests the MCU drives it. Move the signal to an output-capable pin.
 
-### Warning: "... pin(s) were bare numbers and were interpreted as logical GPIO numbers"
+### N201: "Bare number '...' on net '...' was interpreted as logical GPIO ..."
 
-The Pin column held plain numbers; they were read as GPIO numbers, not
-package pad numbers. Verify one pin against the schematic, or export
-with pin names (`GP2`, `PA0`).
+You passed `--allow-numeric-pins`, so plain numbers were read as GPIO
+numbers, not package pad numbers. Verify one pin against the schematic.
 
-### Warning: "net '...' is emitted as constant '...'"
+### N301: "Net '...' is emitted as constant '...'"
 
 The net's natural identifier was reserved (`SPI`, `MOSI`, `A0`, …) or
 collided with another net, so the generated constant carries a suffix.
+`identifiers` in `pinmap.json` lists the constant for every net.
+
+### W501: "... exists but is not written by this run ..."
+
+A generated file of a format you did not select this time (for example
+`pinout.mmd` without `--mermaid`) is still in the output folder and
+PinmapGen did not remove it, because it was edited or was not written by
+PinmapGen. Delete it or generate that format again.
 
 ---
 
@@ -227,7 +310,8 @@ collided with another net, so the generated constant carries a suffix.
 ### Self-service debugging
 
 1. Rerun with `--verbose` to print normalization details.
-2. Inspect `pinmaps/pinmap.json` → `metadata` for warnings and errors.
+2. Inspect `pinmaps/pinmap.json` → `diagnostics` and `connections`, or
+   pass `--diagnostics-file run.json` (written even when the run fails).
 3. Validate the input file manually (`head`, `wc -l`, text editor).
 4. Test with a minimal CSV to isolate the problem.
 

@@ -14,6 +14,7 @@ import unittest
 from tools.pinmapgen.emit_arduino import (
     _NO_ARDUINO_PIN,
     _arduino_pin_literal,
+    arduino_pin_value,
     generate_arduino_with_roles,
 )
 from tools.pinmapgen.emit_micropython import (
@@ -68,16 +69,20 @@ class TestZeroPaddedNormalization(unittest.TestCase):
     def test_samd21_unpadded_with_p(self):
         self.assertEqual(self.samd21.normalize_pin_name("PA2"), "PA02")
 
-    def test_samd21_unpadded_bare_port(self):
-        self.assertEqual(self.samd21.normalize_pin_name("B8"), "PB08")
+    def test_samd21_bare_port_letter_is_rejected(self):
+        # 0.6.0: "B8"/"A6" are not SAMD pin names; guessing PB08/PA06 from
+        # them mapped Arduino board labels onto the wrong pins.
+        for name in ("B8", "A6"):
+            with self.assertRaises(ValueError):
+                self.samd21.normalize_pin_name(name)
 
     def test_samd51_unpadded_with_p(self):
         self.assertEqual(self.samd51.normalize_pin_name("PA4"), "PA04")
 
     def test_stm32_stays_unpadded(self):
         # STM32 canonical names are NOT padded; ensure no regression.
-        self.assertEqual(self.stm32.normalize_pin_name("A5"), "PA5")
         self.assertEqual(self.stm32.normalize_pin_name("PA5"), "PA5")
+        self.assertEqual(self.stm32.normalize_pin_name("GPIOA5"), "PA5")
 
 
 class TestNrfUsbPinData(unittest.TestCase):
@@ -153,8 +158,12 @@ class TestArduinoFamilyLiterals(unittest.TestCase):
     def test_stm32_pin_name_passthrough(self):
         self.assertEqual(_arduino_pin_literal("PA10", "stm32f411"), "PA10")
 
-    def test_nrf_flat_number(self):
-        self.assertEqual(_arduino_pin_literal("P1_00", "nrf52840"), "32")
+    def test_nrf_has_no_arduino_number(self):
+        # 0.6.0 corrective pass: the Nordic number (port * 32 + pin, here
+        # 32) is not an Arduino pin number - each board's variant assigns
+        # its own - so no value is produced for an nRF52840 pin.
+        self.assertIsNone(arduino_pin_value("P1_00", "nrf52840"))
+        self.assertIsNone(arduino_pin_value("P0_13", "nrf52840"))
 
 
 class TestArduinoFamilyMacros(unittest.TestCase):
@@ -220,9 +229,16 @@ class TestArduinoFamilyMacros(unittest.TestCase):
         )
         self.assertNotIn("setClockDivider", header)
 
-    def test_unmapped_pin_flagged_in_comment(self):
+    def test_unmapped_pin_stops_the_build(self):
+        # 0.6.0: a pin with no Arduino number gets an #error, never a
+        # usable-looking placeholder value.
         header = self._header("atmega328p", {"XTAL_NET": ["PB6"]})
-        self.assertIn("no Arduino pin mapping", header)
+        self.assertIn(
+            '#error "PinmapGen: XTAL_NET (PB6) has no Arduino pin number',
+            header,
+        )
+        self.assertNotIn("#define XTAL_NET", header)
+        self.assertNotIn("255", header)
 
 
 if __name__ == "__main__":

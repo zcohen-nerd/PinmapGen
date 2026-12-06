@@ -31,7 +31,7 @@ family       = "custom"
 
 [normalization]
 canonical_prefix = "P"
-allow_numeric    = false
+allow_numeric    = false   # true lets --allow-numeric-pins read "5" as a pin
 
 # Convert "PORTA_0" → "PA0", "GPIO_A0" → "PA0", etc.
 [[normalization.patterns]]

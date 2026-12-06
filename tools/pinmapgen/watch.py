@@ -131,6 +131,60 @@ class SimpleFileWatcher:
         self.running = False
 
 
+_STATUS_PREFIX = "PINMAPGEN-STATUS:"
+
+
+def parse_status_line(stdout: str) -> dict[str, str]:
+    """Fields of the CLI's ``PINMAPGEN-STATUS:`` line ({} if absent)."""
+    for line in reversed(stdout.splitlines()):
+        if line.startswith(_STATUS_PREFIX):
+            return dict(
+                part.split("=", 1)
+                for part in line[len(_STATUS_PREFIX):].split()
+                if "=" in part
+            )
+    return {}
+
+
+def describe_result(returncode: int, stdout: str) -> tuple[bool, str]:
+    """Translate one CLI run into ``(outputs_updated, headline)``.
+
+    The exit code decides; the status line only adds the counts. A run
+    that did not publish outputs is never described as generated.
+    """
+    status = parse_status_line(stdout)
+    counts = ", ".join(
+        f"{status[key]} {label}"
+        for key, label in (
+            ("fatal", "fatal"), ("errors", "error(s)"),
+            ("warnings", "warning(s)"), ("notices", "notice(s)"),
+        )
+        if status.get(key, "0") != "0"
+    )
+    detail = f" ({counts})" if counts else ""
+    if returncode == 0:
+        if status.get("warnings", "0") != "0":
+            return True, f"Generated WITH WARNINGS{detail} - review them below"
+        return True, f"Generated OK{detail}"
+    if returncode == 3:
+        return False, (
+            f"VALIDATION FAILED{detail} - outputs were NOT updated; the "
+            "files on disk are from an earlier run"
+        )
+    if returncode == 2:
+        return False, "FAILED: invalid PinmapGen command line (exit 2)"
+    if status.get("outputs") == "inconsistent":
+        return False, (
+            f"FAILED{detail} (exit {returncode}) - publishing was "
+            "interrupted and could not be undone; the files on disk may be "
+            "a MIX of two runs - do not use them until a run succeeds"
+        )
+    return False, (
+        f"FAILED{detail} (exit {returncode}) - outputs were NOT updated; "
+        "the files on disk are from an earlier run"
+    )
+
+
 def watch_and_regenerate(
     watch_dir: Path | str,
     mcu: str = "rp2040",
@@ -139,6 +193,8 @@ def watch_and_regenerate(
     mermaid: bool = False,
     poll_interval: float = 1.0,
     profile_dir: Path | str | None = None,
+    *,
+    cli_options: list[str] | tuple[str, ...] = (),
 ) -> None:
     """
     Watch directory for changes and regenerate pinmaps automatically.
@@ -152,6 +208,8 @@ def watch_and_regenerate(
         poll_interval: Polling interval in seconds
         profile_dir: Optional directory with custom TOML MCU profiles,
             passed through to the CLI
+        cli_options: Further CLI options forwarded verbatim to every run
+            (``--strict``, ``--allow-numeric-pins``, ``--no-arduino`` ...)
     """
     # Ensure we have Path objects
     if isinstance(watch_dir, str):
@@ -228,6 +286,7 @@ def watch_and_regenerate(
 
         if mermaid:
             cmd.append("--mermaid")
+        cmd.extend(cli_options)
 
         try:
             # Run the pinmap generator
@@ -240,21 +299,17 @@ def watch_and_regenerate(
                 cwd=repo_root,
             )
 
-            if result.returncode == 0:
-                print("Generated OK")
-                if result.stdout and result.stdout.strip():
-                    print(f"Output: {result.stdout.strip()}")
-                # Validation warnings/errors go to stderr even on success —
-                # surface them so watch mode doesn't hide a broken pinmap.
-                if result.stderr and result.stderr.strip():
-                    print(f"Warnings:\n{result.stderr.strip()}")
-            else:
-                error_msg = "Generation failed"
-                if result.stderr:
-                    error_msg = result.stderr.strip()
-                elif result.stdout:
-                    error_msg = result.stdout.strip()
-                print(f"ERROR: {error_msg}")
+            # The exit code is the verdict (0 ok, 3 validation failed,
+            # 1 fatal, 2 usage); a failed run is never reported as
+            # generated, and its messages are always shown.
+            updated, headline = describe_result(
+                result.returncode, result.stdout or "",
+            )
+            print(headline if updated else f"ERROR: {headline}")
+            if result.stdout and result.stdout.strip():
+                print(f"Output: {result.stdout.strip()}")
+            if result.stderr and result.stderr.strip():
+                print(f"Messages:\n{result.stderr.strip()}")
 
         except subprocess.TimeoutExpired:
             print("ERROR: Generation timed out after 30 seconds")
@@ -318,6 +373,35 @@ def main() -> None:
         default=1.0,
         help="Polling interval in seconds (default: 1.0)",
     )
+    # Generation options, forwarded unchanged to every pinmapgen run.
+    parser.add_argument(
+        "--strict", action="store_true",
+        help="Forwarded to pinmapgen: warnings block output too",
+    )
+    parser.add_argument(
+        "--allow-numeric-pins", action="store_true",
+        help="Forwarded to pinmapgen: bare numbers are GPIO numbers",
+    )
+    parser.add_argument(
+        "--ignore-pin", action="append", default=[], metavar="NAME",
+        help="Forwarded to pinmapgen: exclude this symbol pin (repeatable)",
+    )
+    parser.add_argument(
+        "--no-micropython", action="store_true",
+        help="Forwarded to pinmapgen: skip the MicroPython module",
+    )
+    parser.add_argument(
+        "--no-arduino", action="store_true",
+        help="Forwarded to pinmapgen: skip the Arduino header",
+    )
+    parser.add_argument(
+        "--no-markdown", action="store_true",
+        help="Forwarded to pinmapgen: skip the Markdown documentation",
+    )
+    parser.add_argument(
+        "--diagnostics-file", type=Path, metavar="PATH",
+        help="Forwarded to pinmapgen: JSON report of the latest run",
+    )
 
     args = parser.parse_args()
 
@@ -375,7 +459,24 @@ def main() -> None:
         mermaid=args.mermaid,
         poll_interval=args.interval,
         profile_dir=args.profile_dir,
+        cli_options=_forwarded_options(args),
     )
+
+
+def _forwarded_options(args) -> list[str]:
+    """CLI options the watcher passes through to each generation."""
+    options: list[str] = []
+    for flag in ("strict", "allow_numeric_pins", "no_micropython",
+                 "no_arduino", "no_markdown"):
+        if getattr(args, flag):
+            options.append("--" + flag.replace("_", "-"))
+    for name in args.ignore_pin:
+        options.extend(["--ignore-pin", name])
+    if args.diagnostics_file:
+        options.extend(
+            ["--diagnostics-file", str(args.diagnostics_file.resolve())]
+        )
+    return options
 
 
 if __name__ == "__main__":

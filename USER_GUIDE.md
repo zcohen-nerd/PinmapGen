@@ -104,18 +104,28 @@ Every run produces a canonical dictionary (`pinmaps/pinmap.json`) containing:
 - `pin_roles` — Role inference per net (e.g., `i2c.sda`, `uart.tx`, `pwm`) with bus group and description
 - `bus_groups` — Nets grouped by bus/peripheral (I2C0, SPI, UART, …)
 - `differential_pairs` — List of positive/negative net pairs
-- `metadata` — Counts, special pins, validation warnings/errors, dropped pins, and the profile's special-function tables
+- `identifiers` — The constant name(s) each net gets in the firmware files
+- `connections` — One entry per MCU connection read from the input, each marked `gpio`, `non_gpio`, `duplicate`, `ignored` or `rejected`
+- `diagnostics` — Every error, warning, notice and info message of the run
+- `metadata` — Counts (including the connection accounting), special pins, and the profile's special-function tables
 - `generated` — Timestamp and generator version
+- `generation`, `source`, `profile`, `schema_version` — Which run, input file (SHA-256) and MCU profile produced the file
+
+The full contract is `docs/pinmap.schema.json`.
 
 All emitters derive their outputs from this canonical structure.
 
 ### 4.2 Roles and validation
 
-`tools/pinmapgen/roles.py` infers semantic roles based on net naming patterns. Validation distinguishes **errors** (broken pinmaps — these fail `--strict`) from **warnings** (advisories that never block generation).
+`tools/pinmapgen/roles.py` infers semantic roles based on net naming patterns. Validation distinguishes **errors** (the pin map cannot be trusted — the run stops with exit code 3 and writes nothing) from **warnings** (the files are written; `--strict` makes warnings stop the run too). The complete list of codes is in `docs/diagnostics.md`.
 
 Errors:
 
 - Pin conflicts — the same MCU pin claimed by two different nets
+- A pin name the MCU profile does not recognise, a bare number in the pin
+  column (without `--allow-numeric-pins`), or a damaged CSV row
+- A pin that a selected output format cannot represent (for example no
+  Arduino pin number)
 
 Warnings:
 
@@ -127,12 +137,25 @@ Warnings:
 - Lonely differential-pair halves — a `_DP`/`_P`/`CAN_H`/`USB_D+`-style
   net with no matching partner (active-low `_N` suffixes like `RESET_N`
   are not flagged)
-- Nets spanning multiple pins that don't look like power/ground rails
+- Nets spanning multiple pins (the firmware files then define one indexed
+  constant per pin — `NET_1`, `NET_2` — and none for the net alone)
 - Power/ground rails assigned to GPIO pins
-- Bare-number pins interpreted as logical GPIO numbers
-- Net names that had to be renamed to become valid identifiers
 
-Warnings appear in CLI output, Fusion dialogs, and the JSON `metadata`.
+Notices (never block): a bare number accepted because of
+`--allow-numeric-pins`, a pin left out with `--ignore-pin`, a net name
+that had to be renamed to become a valid identifier, and a part whose name
+does not say which chip it is (the MCU type could not be checked).
+
+Errors that are new in 0.6.0 and worth knowing before a first run:
+
+- **Board labels** (`D13`, `A0`, `LED1`) in the pin column are refused
+  (`E205`); use the chip's pin name. The message names it.
+- **Wrong MCU type**: if the part's name says it is another chip than the
+  MCU type you chose, the run stops (`E303`).
+- **nRF52840 + Arduino**: no Arduino header is generated for this chip
+  (`E402`); untick Arduino / pass `--no-arduino`.
+
+All of them appear in CLI output, Fusion dialogs, and the JSON `diagnostics` array.
 
 ### 4.3 Generated artifacts
 
@@ -232,7 +255,9 @@ python -m tools.pinmapgen.cli \
   [--mermaid] \
   [--no-micropython] [--no-arduino] [--no-markdown] \
   [--verbose] \
-  [--strict] \
+  [--strict | --allow-errors] \
+  [--allow-numeric-pins] [--ignore-pin <name>]... \
+  [--diagnostics-file <path>] \
   [--profile-dir <dir>] \
   [--reproducible] \
   [--log-file <path>]
@@ -241,9 +266,16 @@ python -m tools.pinmapgen.cli \
 - `--mcu` accepts any of the 13 built-in profiles — run `--list-mcus` to
   see them all with descriptions, or `profiles check <name>` to validate
   and inspect one.
-- `--strict` makes the CLI exit with code 2 (writing no output) when the
-  pinmap has validation errors or pins that failed to normalize —
-  recommended for CI.
+- Errors always stop the run (exit code 3, no output). `--strict` makes
+  warnings stop it too — recommended for CI.
+- `--allow-errors` is a debugging aid: files are written to
+  `<out-root>/pinmapgen-invalid/`, each labelled INVALID, and the exit code
+  is still 3.
+- `--allow-numeric-pins` accepts bare numbers in the pin column as logical
+  GPIO numbers; `--ignore-pin NAME` leaves a symbol pin out of the pin map
+  (whole name only; refused for any pin PinmapGen recognises as a GPIO, and
+  every exclusion is listed in the console, `pinmap.json` and `PINOUT.md`).
+- `--diagnostics-file` writes a JSON report of the run.
 - `--no-micropython`, `--no-arduino`, `--no-markdown` skip individual
   output formats (the canonical `pinmap.json` is always written); Mermaid
   is opt-in via `--mermaid`.
@@ -275,16 +307,20 @@ python -m tools.pinmapgen.watch hardware/exports --mermaid --interval 1.0
 
 ### 7.4 Handling warnings and validation
 
-- Warnings and validation errors print to stderr; rerun with `--verbose`
-  for normalization summaries and differential-pair details.
-- Everything is mirrored in `pinmaps/pinmap.json` under
-  `metadata.validation_warnings`, `metadata.validation_errors`, and
-  `metadata.dropped_pins` (pins that could not be normalized).
-- Rows in the CSV with missing required fields are skipped with a warning
-  naming the line — they do not abort the run.
-- By default the CLI still exits 0 when there are validation errors so you
-  can inspect the output; add `--strict` to turn errors and dropped pins
-  into a hard failure (exit code 2, no files written).
+- Errors, warnings and notices print to stderr with a code
+  (`ERROR [E201] line 8: ...`); rerun with `--verbose` for the complete
+  list and the normalization summary.
+- Everything is recorded in `pinmaps/pinmap.json` under `diagnostics`
+  (the older `metadata.validation_warnings` / `validation_errors` /
+  `dropped_pins` lists are still written).
+- A CSV row of the selected MCU with a missing net or pin is an error; an
+  incomplete row of some other part is skipped with a notice.
+- With errors the CLI exits 3 and writes nothing. To inspect what would
+  have been generated, rerun with `--allow-errors` and look in
+  `<out-root>/pinmapgen-invalid/`.
+- A failed run never changes existing output files; it leaves
+  `pinmaps/LAST_RUN_FAILED.txt` beside them so they are not mistaken for
+  the result of that run.
 - Treat warnings as action items—share them during handoff or resolve in the schematic.
 
 ### 7.5 Troubleshooting CLI errors
@@ -292,8 +328,13 @@ python -m tools.pinmapgen.watch hardware/exports --mermaid --interval 1.0
 | Message | What it means | Next steps |
 |---------|----------------|------------|
 | `No entries found for MCU reference 'U1'` | Reference designator missing from the export | Verify the schematic designator and rerun |
-| `Warning: Dropped pin '...'` | A pin name the MCU profile doesn't recognize | Check the pin naming; see `metadata.dropped_pins` |
-| `Strict mode: N validation error(s) ... no output written` | `--strict` blocked a broken pinmap | Fix the conflicts listed above the message, or rerun without `--strict` to inspect |
+| `ERROR [E201] ... is not a known <MCU> pin name` | A pin name the MCU profile doesn't recognize | Use the MCU's pin name; if the pin is not a firmware signal, `--ignore-pin NAME` |
+| `ERROR [E202] ... is a bare number` | The pin column holds a number, which may be a pad number | Export pin names, or pass `--allow-numeric-pins` if they really are GPIO numbers |
+| `ERROR [E205] ... is an Arduino board label` | The pin column holds a board label such as `D13` | Write the chip's pin name; the message names it for the reference board |
+| `ERROR [E303] ... but the selected profile is '...'` | The part's name says it is a different chip | Correct the MCU type, the reference designator or the part name |
+| `ERROR [E402] The Arduino header ... cannot be generated for NRF52840` | No verified Arduino pin numbers exist for nRF52840 boards | Untick Arduino / pass `--no-arduino` |
+| `NOTICE [N302] ... could not be checked against the schematic` | The part's name contains no part number PinmapGen recognises | Nothing to fix; confirm the MCU type yourself |
+| `Validation FAILED (...). No output files were written.` | Errors (or warnings under `--strict`) blocked the run | Fix what the messages above it name; `--allow-errors` writes inspectable INVALID files |
 | `Error: CSV file not found` | Path typo or export missing | Regenerate export and confirm path |
 | `Unknown MCU profile '...'` | Typo in `--mcu` | Run `--list-mcus` for the valid names |
 
@@ -367,12 +408,13 @@ Refer to `fusion_addin/ULP_GUIDE.md` for configuration tips and detailed trouble
 
 ### 10.1 Understanding the messages
 
-The rule of thumb: **errors** (pin conflicts, dropped pins) mean the
-pinmap is broken and fail `--strict`; **warnings** (special pins,
-multi-pin nets, lonely pair halves, bare-number interpretation,
-renamed identifiers) are advisories worth a look that never block
-generation — the full list of checks is in
-[section 4.2](#42-roles-and-validation).
+The rule of thumb: **errors** (pin conflicts, unknown or numeric pin
+names, damaged rows) mean the pin map cannot be trusted — the run stops
+with exit code 3 and writes nothing; **warnings** (special pins,
+multi-pin nets, lonely pair halves) are advisories that only stop the run
+under `--strict` — the full list of checks is in
+[section 4.2](#42-roles-and-validation) and
+[docs/diagnostics.md](docs/diagnostics.md).
 
 Every message the tool prints is catalogued verbatim — with what it
 means and what to do — in
@@ -388,7 +430,8 @@ so you can search that page for the exact text you saw.
 ### 10.3 Getting more detail
 
 - Run the CLI with `--verbose` to print normalization summaries.
-- Review `metadata.validation_warnings` inside the JSON output.
+- Review the `diagnostics` array inside the JSON output, or pass
+  `--diagnostics-file run.json` (written even when the run fails).
 - In Fusion, warnings appear in a scrollable dialog; copy/paste them into issue trackers when needed.
 
 ---

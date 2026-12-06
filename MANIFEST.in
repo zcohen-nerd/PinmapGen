@@ -1,0 +1,21 @@
+# Contents of the source distribution (the wheel is not affected).
+#
+# The sdist must be able to run its own test suite, so everything the
+# tests read ships with it: fixtures, the sample exports, the committed
+# examples, the documentation the tests check, the ULP sources and the
+# workflow files. tests/test_v060_packaging.py checks this list against
+# the working tree, and CI runs the suite from an unpacked sdist.
+
+include LICENSE README.md CHANGELOG.md SECURITY.md CONTRIBUTING.md USER_GUIDE.md
+include MANIFEST.in pyproject.toml .gitattributes .gitignore
+
+recursive-include tests *.py *.md *.csv *.sch *.json *.toml
+recursive-include hardware/exports *.csv *.sch
+recursive-include examples *.md *.csv *.json *.py *.h *.mmd
+recursive-include docs *.md *.json
+recursive-include fusion_addin *.ulp *.md
+recursive-include .github/workflows *.yml
+recursive-include tools/pinmapgen/profiles *.toml *.md
+
+global-exclude __pycache__ *.py[cod]
+prune tests/__pycache__

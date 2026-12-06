@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -68,13 +69,13 @@ class TestVersionConsistency(unittest.TestCase):
             "differential_pairs": {},
             "warnings": [],
         }
-        out = REPO_ROOT / "tests" / "_tmp_version_pinmap.json"
-        try:
+        # A directory of this run's own: a fixed path inside the checkout is
+        # shared by every test run started from it.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "pinmap.json"
             emit_json(pinmap, out)
             data = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(data["generated"]["version"], __version__)
-        finally:
-            out.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

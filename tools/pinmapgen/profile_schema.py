@@ -32,7 +32,9 @@ _VALID_CAPABILITIES: frozenset[str] = frozenset(c.value for c in PinCapability)
 
 # ── Known keys per section (unknown keys are rejected to prevent typos) ───
 
-_TOP_LEVEL_KEYS = frozenset({"profile", "normalization", "pins", "peripherals"})
+_TOP_LEVEL_KEYS = frozenset({
+    "profile", "normalization", "pins", "peripherals", "non_gpio",
+})
 
 _PROFILE_KEYS = frozenset({
     "name", "schema_version",
@@ -40,8 +42,23 @@ _PROFILE_KEYS = frozenset({
 })
 
 _NORMALIZATION_KEYS = frozenset({
-    "canonical_prefix", "allow_numeric", "patterns", "aliases",
+    "canonical_prefix", "allow_numeric", "patterns", "aliases", "rejected",
 })
+
+_NON_GPIO_KEYS = frozenset(
+    {"category", "names", "patterns", "description", "gpio_capable"}
+)
+
+# Categories a [[non_gpio]] group may declare.
+NON_GPIO_CATEGORIES = frozenset({
+    "supply", "ground", "exposed_pad", "oscillator", "reference", "reset",
+    "debug", "usb", "flash", "rf", "no_connect", "board_power", "other",
+})
+
+# Canonical pin names are written verbatim into generated C and Python, so
+# they are restricted to characters that cannot terminate a string, a
+# comment or a statement.
+_SAFE_PIN_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*$")
 
 _NORM_PATTERN_KEYS = frozenset({"regex", "output"})
 
@@ -158,6 +175,26 @@ def validate_profile_toml(
             )
         else:
             _validate_peripherals(peris, errors)
+
+    # ── [[non_gpio]] section ──────────────────────────────────────────────
+    non_gpio = data.get("non_gpio")
+    if non_gpio is not None:
+        if not isinstance(non_gpio, list):
+            errors.append(
+                f"[[non_gpio]] must be an array of tables, "
+                f"got {type(non_gpio).__name__}"
+            )
+        else:
+            _validate_non_gpio(non_gpio, all_canonical_pins, errors)
+
+    # ── Canonical pin names must be safe to emit into generated code ──────
+    errors.extend(
+        f"pin name {name!r} is not allowed: canonical pin names must "
+        f"start with a letter and contain only letters, digits and "
+        f"underscores (they are written into generated code)"
+        for name in sorted(all_canonical_pins)
+        if not _SAFE_PIN_NAME_RE.match(name)
+    )
 
     # ── Cross-reference: alias targets must resolve to canonical pins ─────
     if norm_cfg and isinstance(norm_cfg, dict) and all_canonical_pins:
@@ -298,6 +335,22 @@ def _validate_normalization_section(
                                 f"{idx}, but the regex only has "
                                 f"{compiled.groups} group(s)"
                             )
+
+    # rejected: NAME -> explanation
+    rejected = cfg.get("rejected")
+    if rejected is not None:
+        if not isinstance(rejected, dict):
+            errors.append(
+                f"normalization.rejected must be a table, "
+                f"got {type(rejected).__name__}"
+            )
+        else:
+            errors.extend(
+                f"normalization.rejected.{key} must be str, "
+                f"got {type(val).__name__}"
+                for key, val in rejected.items()
+                if not isinstance(val, str)
+            )
 
     # aliases
     aliases = cfg.get("aliases")
@@ -484,6 +537,66 @@ def _validate_peripherals(
             errors.append(
                 f"{ctx}.pins must be a table, got {type(pins).__name__}"
             )
+
+
+def _validate_non_gpio(
+    groups: list[Any],
+    canonical_pins: set[str],
+    errors: list[str],
+) -> None:
+    for i, group in enumerate(groups):
+        ctx = f"non_gpio[{i}]"
+        if not isinstance(group, dict):
+            errors.append(f"{ctx} must be a table")
+            continue
+        _check_unknown_keys(group, _NON_GPIO_KEYS, ctx, errors)
+        category = group.get("category")
+        if not isinstance(category, str):
+            errors.append(f"{ctx}: missing required key 'category' (str)")
+        elif category not in NON_GPIO_CATEGORIES:
+            errors.append(
+                f"{ctx}.category: unknown category '{category}'. "
+                f"Valid: {', '.join(sorted(NON_GPIO_CATEGORIES))}"
+            )
+        desc = group.get("description")
+        if desc is not None and not isinstance(desc, str):
+            errors.append(f"{ctx}.description must be str")
+        capable = group.get("gpio_capable")
+        if capable is not None and (
+            not isinstance(capable, str) or not capable.strip()
+        ):
+            # The value is the sentence shown to the user (I204), so a
+            # bare true/false is not accepted.
+            errors.append(
+                f"{ctx}.gpio_capable must be a non-empty str saying how "
+                "the pins can be used as GPIOs"
+            )
+        if "names" not in group and "patterns" not in group:
+            errors.append(f"{ctx}: must have 'names' or 'patterns'")
+        for field in ("names", "patterns"):
+            val = group.get(field)
+            if val is None:
+                continue
+            if not isinstance(val, list) or not all(
+                isinstance(v, str) for v in val
+            ):
+                errors.append(f"{ctx}.{field} must be a list of strings")
+                continue
+            for item in val:
+                if field == "patterns":
+                    try:
+                        re.compile(item, re.IGNORECASE)
+                    except re.error as exc:
+                        errors.append(
+                            f"{ctx}.patterns: invalid regular expression "
+                            f"'{item}': {exc}"
+                        )
+                elif item.upper() in {p.upper() for p in canonical_pins}:
+                    # A pin cannot be both a GPIO and a non-GPIO pin.
+                    errors.append(
+                        f"{ctx}.names: '{item}' is also defined as a GPIO "
+                        f"pin in [pins]"
+                    )
 
 
 def _validate_alias_targets(

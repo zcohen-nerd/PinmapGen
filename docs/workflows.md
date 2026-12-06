@@ -217,8 +217,8 @@ jobs:
           --mermaid --strict
 ```
 
-`--strict` fails the build on validation errors or dropped pins. A
-`git diff --exit-code` drift gate only works on generated outputs that
+Errors always fail the build (exit 3); `--strict` makes warnings fail it
+too. A `git diff --exit-code` drift gate only works on generated outputs that
 are **committed** (regenerate with `--reproducible` into their tracked
 path first) — the root-level `pinmaps/` and `firmware/` outputs are
 gitignored, so diffing them never fails.

@@ -9,8 +9,17 @@ from pathlib import Path
 from typing import Any
 
 from . import get_build_timestamp
-from .naming import build_name_map
+from .connections import natural_key
+from .diagnostics import DiagnosticCollector
+from .naming import (
+    build_name_map,
+    comment_text,
+    identifier_names,
+    indexed_names,
+    split_multi_pin,
+)
 from .naming import sanitize_net_name as _sanitize_net_name
+from .provenance import INVALID_NOTICE, banner_lines, is_invalid
 from .roles import PinRole, analyze_roles, pairs_from_canonical
 
 
@@ -102,6 +111,21 @@ def _micropython_pin_literal(pin_name: str) -> str:
     return f'"{pin_name}"'
 
 
+def preflight_micropython(
+    canonical_dict: dict[str, Any], collector: DiagnosticCollector,
+) -> None:
+    """Report conditions that make the MicroPython module unusable."""
+    mcu = canonical_dict.get("mcu", "")
+    if mcu.lower().startswith("atmega") and canonical_dict.get("pins"):
+        collector.add(
+            "W402",
+            f"MicroPython has no port for {mcu.upper()} (8-bit AVR); "
+            "pinmap_micropython.py cannot be used on this MCU.",
+            stage="preflight", output_format="micropython",
+            hint="Skip it with --no-micropython.",
+        )
+
+
 def generate_micropython_with_roles(canonical_dict: dict[str, Any]) -> str:
     """
     Generate enhanced MicroPython pinmap with role-aware helper functions.
@@ -119,26 +143,45 @@ def generate_micropython_with_roles(canonical_dict: dict[str, Any]) -> str:
         lines.extend(_render_no_pin_data())
         return "\n".join(lines)
 
+    # Nets wired to several MCU pins get one indexed constant per pin (see
+    # naming.split_multi_pin); the role helpers work on single-pin nets.
+    all_pins_map = canonical_dict["pins"]
+    single_pins, multi_pin_nets = split_multi_pin(all_pins_map)
+    full_lookup = build_name_map(identifier_names(all_pins_map))[0]
+    full_dict = canonical_dict
+    if multi_pin_nets:
+        canonical_dict = {**canonical_dict, "pins": single_pins}
+
     pins_for_analysis = _prepare_pins_for_analysis(canonical_dict)
     pin_infos, bus_groups = analyze_roles(pins_for_analysis)
     # Differential pairs come from the canonical detector, so every
     # output file agrees on the same pairs.
     diff_pairs = pairs_from_canonical(canonical_dict, pin_infos)
 
-    # Nets connected to more than one pin: the constant uses the first pin,
-    # so the remaining pins are called out in the comment.
-    multi_pin_nets = {
-        net: pins
-        for net, pins in canonical_dict["pins"].items()
-        if isinstance(pins, list) and len(pins) > 1
-    }
-
     # Determine which machine imports are actually needed
     needed_imports = _determine_machine_imports(bus_groups)
-    lines.extend(_render_file_header(canonical_dict, needed_imports))
+    lines.extend(_render_file_header(full_dict, needed_imports))
 
-    const_lines, name_lookup = _render_pin_constants(bus_groups, multi_pin_nets)
+    const_lines, name_lookup = _render_pin_constants(
+        bus_groups, None, full_lookup,
+    )
     lines.extend(const_lines)
+    if multi_pin_nets:
+        lines.append(
+            "# Multi-pin nets: one indexed constant per pin, no single"
+            " constant for the net"
+        )
+        for net in sorted(multi_pin_nets, key=natural_key):
+            pin_list = multi_pin_nets[net]
+            for pseudo, pin in zip(
+                indexed_names(net, len(pin_list)), pin_list, strict=True
+            ):
+                lines.append(
+                    f"{full_lookup[pseudo]} = {_micropython_pin_literal(pin)}"
+                    f"  # net {comment_text(net)} on {pin}"
+                    f" ({len(pin_list)} pins share this net)"
+                )
+        lines.append("")
     lines.extend(
         _render_helper_functions(pin_infos, bus_groups, diff_pairs, name_lookup),
     )
@@ -178,19 +221,21 @@ def _render_file_header(
     # Stable import order
     ordered = [m for m in ("Pin", "I2C", "SPI", "PWM", "ADC") if m in needed_imports]
     import_line = f"from machine import {', '.join(ordered)}"
-    return [
+    header = [
         '"""',
         f"Auto-generated MicroPython pinmap for {mcu}.",
         f"Generated: {timestamp}",
-        "Generator: PinmapGen",
+        *banner_lines(canonical_dict),
         "",
         "This file bundles pin constants and helper utilities.",
         "Use them to quickly access hardware in MicroPython.",
         '"""',
         "",
-        import_line,
-        "",
     ]
+    if is_invalid(canonical_dict):
+        header.extend([f"raise RuntimeError({INVALID_NOTICE!r})", ""])
+    header.extend([import_line, ""])
+    return header
 
 
 def _render_no_pin_data() -> list[str]:
@@ -221,6 +266,7 @@ def _prepare_pins_for_analysis(
 def _render_pin_constants(
     bus_groups: dict[str, list[Any]],
     multi_pin_nets: dict[str, list[str]] | None = None,
+    full_lookup: dict[str, str] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Render pin constant assignments and return a name lookup table.
 
@@ -252,7 +298,10 @@ def _render_pin_constants(
     # output format emits the same constant for the same net, and a net
     # named SPI/PWM/ADC can never shadow the classes imported above.
     all_nets = [p.net_name for pins in bus_groups.values() for p in pins]
-    name_lookup.update(build_name_map(all_nets)[0])
+    name_lookup.update(
+        full_lookup if full_lookup is not None
+        else build_name_map(all_nets)[0]
+    )
 
     for group_name, pins in bus_groups.items():
         if not pins:

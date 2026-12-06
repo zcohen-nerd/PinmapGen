@@ -18,6 +18,7 @@ int generateMicroPython = 1;
 int generateArduino = 1;
 int generateMarkdown = 1;
 int generateMermaid = 1;
+int strictMode = 0;      // 1 = pass --strict: warnings block generation too
 
 // MCU profiles bundled with PinmapGen (see tools/pinmapgen/profiles/)
 string validMcuList = "rp2040 rp2350 esp32 esp32s3 esp32c3 stm32g0 stm32f411 stm32h743 nrf52840 atmega328p atmega2560 atsamd21 atsamd51";
@@ -105,12 +106,37 @@ string readLogFile(string path) {
     return content;
 }
 
-// The CLI prefixes every problem line with one of these markers; any hit
-// means the run deserves review even though files were written.
-int logHasIssues(string logText) {
-    if (strstr(logText, "Warning:") >= 0) return 1;
-    if (strstr(logText, "Validation error:") >= 0) return 1;
-    if (strstr(logText, "Error:") >= 0) return 1;
+// Value of one field on the CLI's final status line
+//   PINMAPGEN-STATUS: result=ok exit=0 fatal=0 errors=0 warnings=0 ...
+// ("" when the line or the field is missing). The CLI derives that line
+// from the same diagnostics as its exit code, so this ULP never has to
+// guess the outcome from the wording of individual messages.
+string statusField(string logText, string key) {
+    // The status line is the LAST line the CLI writes; search from the
+    // end so text echoed in an earlier message (a net name, say) can
+    // never be mistaken for it.
+    int at = strrstr(logText, "PINMAPGEN-STATUS:");
+    if (at < 0) return "";
+    string tail = strsub(logText, at);
+    string needle = " " + key + "=";
+    int k = strstr(tail, needle);
+    if (k < 0) return "";
+    int start = k + strlen(needle);
+    int stop = start;
+    int n = strlen(tail);
+    while (stop < n && tail[stop] != ' ' && tail[stop] != '\n' && tail[stop] != '\r') {
+        stop++;
+    }
+    return strsub(tail, start, stop - start);
+}
+
+// A successful run (exit code 0) still deserves review when it reported
+// warnings or notices.
+int runNeedsReview(string logText) {
+    string w = statusField(logText, "warnings");
+    string n = statusField(logText, "notices");
+    if (w != "" && w != "0") return 1;
+    if (n != "" && n != "0") return 1;
     return 0;
 }
 
@@ -253,6 +279,7 @@ void loadSettings() {
         else if (key == "generateArduino") generateArduino = (val == "1");
         else if (key == "generateMarkdown") generateMarkdown = (val == "1");
         else if (key == "generateMermaid") generateMermaid = (val == "1");
+        else if (key == "strictMode") strictMode = (val == "1");
     }
 }
 
@@ -269,6 +296,7 @@ void saveSettings() {
         printf("generateArduino=%d\n", generateArduino);
         printf("generateMarkdown=%d\n", generateMarkdown);
         printf("generateMermaid=%d\n", generateMermaid);
+        printf("strictMode=%d\n", strictMode);
     }
 }
 
@@ -420,11 +448,11 @@ int generateNetlistCSV(string netlistPath) {
                                 // Use the SYMBOL pin name (GP4, PA0,
                                 // GPIO15...) for the Pin column, never the
                                 // package pad number: pad 2 of an RP2040
-                                // is GPIO0, and the CLI reads a bare "2"
-                                // as GP2 - a plausible but wrong pinmap.
-                                // The physical pad is still exported in
-                                // the extra Pad column for debugging;
-                                // the CLI ignores columns it doesn't use.
+                                // is GPIO0, not GP2. The CLI rejects a
+                                // bare number in the Pin column for
+                                // exactly that reason. The physical pad
+                                // goes in the separate Pad column, which
+                                // the CLI records as provenance only.
                                 string pinNum = PR.pin.name;
                                 string padNum = "";
                                 PR.pin.contacts(C) {
@@ -576,6 +604,10 @@ int result = dlgDialog("PinmapGen - Automated Pinmap Generation") {
             dlgCheckBox("Documentation", generateMarkdown);
             dlgCheckBox("Mermaid Diagrams", generateMermaid);
         }
+        dlgSpacing(5);
+        dlgHBoxLayout {
+            dlgCheckBox("Strict: treat warnings as errors (nothing is written)", strictMode);
+        }
         dlgSpacing(10);
 
         dlgPushButton("Preview Generation") {
@@ -690,6 +722,11 @@ if (result) {
             if (!generateMarkdown) {
                 pinmapCmd += " --no-markdown";
             }
+            // Errors always stop generation; Strict stops on warnings
+            // too. This ULP never passes --allow-errors.
+            if (strictMode) {
+                pinmapCmd += " --strict";
+            }
 
             pinmapCmd += " --verbose; exit $LASTEXITCODE\"";
 
@@ -700,8 +737,13 @@ if (result) {
             int cliResult = system(pinmapCmd);
             string logContent = readLogFile(logFile);
 
-            if (cliResult == 0 && logContent != "" && !logHasIssues(logContent)) {
-                // Clean run: no warnings, no errors, no dropped pins.
+            // The CLI's exit code is the verdict: 0 = files written,
+            // 3 = validation failed (nothing written), 1 = fatal error,
+            // 2 = bad command line. The status line adds the counts.
+            string runResult = statusField(logContent, "result");
+
+            if (cliResult == 0 && runResult == "ok" && !runNeedsReview(logContent)) {
+                // Clean run: exit code 0, status "ok", nothing to review.
                 string successMsg = "Pinmap Generation Complete!\n\nProject: " + projectName + "\nMCU: " + mcuType + " (" + mcuRef + ")\n\nGenerated files:\n";
                 successMsg += "- pinmaps/pinmap.json\n";
                 if (generateMicroPython) successMsg += "- firmware/micropython/pinmap_micropython.py\n";
@@ -715,23 +757,43 @@ if (result) {
 
                 dlgMessageBox(successMsg, "OK");
                 system("explorer \"" + toWindowsPath(fullOutputDir) + "\"");
-            } else if (cliResult == 0 && logContent != "") {
-                // Files were generated, but the CLI reported warnings,
-                // validation errors, or dropped pins - show them instead
-                // of pretending the run was clean. The netlist is kept
-                // for troubleshooting.
+            } else if (cliResult == 0 && (runResult == "ok" || runResult == "ok-with-warnings")) {
+                // Exit code 0: the files were written, but the CLI reported
+                // warnings or notices - show them instead of pretending the
+                // run was clean. The netlist is kept for troubleshooting.
                 showRunLog(
-                    "Pinmap Generated With Issues",
-                    "PinmapGen finished, but reported issues you should review\nbefore trusting the generated files.\n\nOutput: " + fullOutputDir,
+                    "Pinmap Generated - Review Warnings",
+                    "PinmapGen wrote the files, but reported warnings or notices you\nshould review before trusting them.\n\nOutput: " + fullOutputDir,
                     logContent);
                 system("explorer \"" + toWindowsPath(fullOutputDir) + "\"");
+            } else if (cliResult == 0) {
+                // Exit code 0 but no status line: the repository copy predates
+                // the 0.6.0 status contract, so this ULP cannot tell a clean
+                // run from one with problems.
+                showRunLog(
+                    "Pinmap Generated - Status Unknown",
+                    "The PinmapGen repository did not report a run status. It is\nolder than this ULP (0.6.0) - update the repository, and review\nthe log below before trusting the generated files.\n\nOutput: " + fullOutputDir,
+                    logContent);
+            } else if (cliResult == 3) {
+                // Exit code 3: validation failed and NOTHING was written.
+                showRunLog(
+                    "Pinmap NOT Generated - Validation Failed",
+                    "PinmapGen found problems in the pin map and wrote NO output files.\nAny pin map files already in the output folder are from an EARLIER\nrun and do NOT match the current schematic.\n\nFix the ERROR lines in the log below (or, in Strict mode, the\nWARNING lines too) and generate again.\n\nThe exported netlist was kept for troubleshooting:\n" + netlistFile,
+                    logContent);
+            } else if (cliResult == 2) {
+                // Exit code 2: the CLI rejected its command line - this ULP
+                // and the repository copy do not match.
+                showRunLog(
+                    "Pinmap NOT Generated - Command Rejected",
+                    "The PinmapGen CLI rejected the command this ULP built. The ULP\nand the repository copy are probably different versions - update\nboth together. No output files were written.",
+                    logContent);
             } else if (logContent != "") {
-                // The CLI ran and failed - the log has the real reason.
+                // Exit code 1 (or anything unexpected): a fatal error. The
+                // log has the reason; nothing was written.
                 showRunLog(
-                    "Pinmap Generation Failed",
-                    "The PinmapGen CLI reported an error. The log below shows\nthe reason. The exported netlist was kept for troubleshooting:\n" + netlistFile,
+                    "Pinmap NOT Generated - Fatal Error",
+                    "PinmapGen stopped on a fatal error and this run produced NO usable\npin map. Do NOT use the pin map files in the output folder until a\nrun succeeds: they are from an EARLIER run, or incomplete if the\nlog below says so. The log shows the reason.\n\nThe exported netlist was kept for troubleshooting:\n" + netlistFile,
                     logContent);
-                system("explorer \"" + toWindowsPath(fullOutputDir) + "\"");
             } else {
                 // No log file was written: Python never started, so the
                 // failure happened before the CLI could run.
