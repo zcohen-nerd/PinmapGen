@@ -79,6 +79,15 @@ ULP passes the CLI's `--no-micropython` / `--no-arduino` / `--no-markdown`
 flags); the canonical `pinmap.json` is always generated. Your choices are
 saved with the other settings.
 
+**Strict** — *Strict: treat warnings as errors (nothing is written)*
+passes `--strict` to the CLI: a run that produces any warning then writes
+no files. Leave it off to get the files together with the warnings.
+Errors always stop the run, with or without this box.
+
+> **Verification status (0.6.0).** The result dialogs and the Strict
+> checkbox were changed in 0.6.0 and have not yet been run inside Fusion.
+> `docs/FUSION_TEST_GUIDE.md` (Test F9) lists the manual checks.
+
 ### 4. Generate
 
 Click **Generate Pinmap**. The ULP:
@@ -86,15 +95,26 @@ Click **Generate Pinmap**. The ULP:
 2. Writes a temporary CSV.
 3. Invokes the PinmapGen CLI, capturing its full output to
    `pinmapgen_log.txt` in the output folder.
-4. Shows the result:
-   - **Clean run** — a success dialog listing the generated files.
-   - **Run with issues** — the CLI reported warnings, validation errors,
-     or dropped pins: the dialog shows the full log so you can review
-     them before trusting the generated files.
-   - **Failure** — the dialog shows the log with the actual error
-     (wrong MCU reference, bad netlist, and so on). If no log was
-     created at all, Python never started — check that Python 3.11+ is
-     installed and on PATH and the repository path is right.
+4. Shows the result, decided by the CLI's exit code and its
+   `PINMAPGEN-STATUS:` line (not by searching the log for words):
+   - **Pinmap Generation Complete!** — exit 0, no warnings or notices:
+     a success dialog listing the generated files.
+   - **Pinmap Generated - Review Warnings** — exit 0 with warnings or
+     notices: the dialog shows the full log so you can review them
+     before trusting the generated files.
+   - **Pinmap NOT Generated - Validation Failed** — exit 3: the pin map
+     has errors (or warnings with *Strict* ticked). No files were
+     written; files already in the output folder are from an earlier
+     run. The dialog shows the log.
+   - **Fatal Error** / **Command Rejected** — exit 1 / 2: the log shows
+     the actual error (wrong MCU reference, bad netlist, output file in
+     use, and so on).
+   - If no log was created at all, Python never started — check that
+     Python 3.11+ is installed and on PATH and the repository path is
+     right.
+   - **Status Unknown** — the CLI exited 0 without a status line, which
+     means the PinmapGen repository is older than this ULP. Update both
+     together.
 5. Opens File Explorer at the output folder.
 
 ## Generated output
@@ -208,7 +228,9 @@ done.
 ### Files not generated
 
 - Read `pinmapgen_log.txt` in the output folder (also shown in the
-  result dialog) — dropped pins and validation errors are listed there.
+  result dialog) — every error is listed there with a code; the codes
+  are explained in `docs/diagnostics.md`. With errors, PinmapGen writes
+  no files at all.
 - Verify the MCU ref des is correct.
 - Ensure nets are properly named and connected.
 
