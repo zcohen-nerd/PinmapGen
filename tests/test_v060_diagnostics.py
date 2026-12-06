@@ -515,7 +515,10 @@ class TestConsoleEncoding(TempDirTestCase):
         )
 
     def test_verbose_run_on_legacy_code_pages(self):
-        for encoding in ("cp437", "ascii", "cp1252", "utf-8"):
+        # The audit saw the crash on cp437, cp850, cp932, cp936, cp949 and
+        # ASCII; cp1252 and UTF-8 are the common Windows and POSIX cases.
+        for encoding in ("cp437", "cp850", "cp932", "cp936", "cp949",
+                         "ascii", "cp1252", "utf-8"):
             with self.subTest(encoding=encoding):
                 result = self._run(encoding)
                 self.assertEqual(
