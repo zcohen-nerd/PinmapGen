@@ -42,7 +42,8 @@ Optional:
                               <out-root>/pinmapgen-invalid/ (exit 3)
   --allow-numeric-pins        Accept bare numbers in the pin column as
                               logical GPIO numbers
-  --ignore-pin NAME           Leave this MCU symbol pin out (repeatable)
+  --ignore-pin NAME           Leave this MCU symbol pin out (repeatable);
+                              whole name only, and never a GPIO
   --diagnostics-file PATH     Write a JSON report of the run
   --profile-dir PATH          Additional directory with custom TOML profiles
   --reproducible              Fixed timestamps for reproducible builds
@@ -81,6 +82,12 @@ CSV also works:
 
 - Required columns: `Net`, `Pin`, `RefDes` — `Component` is optional and
   extra columns are ignored.
+- `Component` is worth having: PinmapGen looks in it for the part number
+  of the MCU and compares it with `--mcu`. A different device is an error
+  (`E303`); a related one without its own profile is a warning (`W307`);
+  text without a part number, or no column at all, is a notice that the
+  profile was not checked (`N302`). Details:
+  [diagnostics.md](diagnostics.md#is-this-the-right-mcu-profile).
 - Headers are matched case-insensitively, and common aliases are accepted
   (`Designator` → RefDes, `Net Name` → Net, `Part` → Component).
 - Comma, semicolon (European Excel), and tab delimiters are detected
@@ -90,13 +97,20 @@ CSV also works:
 - The `Pin` column must hold the chip's **logical pin name** (`GP15`,
   `GPIO4`, `PA0`), not the physical package pad number. A bare number
   like `2` is an error (`E202`) unless you pass `--allow-numeric-pins`.
+- Board labels are not pin names. `D13`, `A0`, `SDA` on a SAMD board,
+  `LED1` and similar are refused (`E205`), because the pin they stand for
+  depends on the board; the message names the pin on the reference board
+  (for example "on the Arduino Uno D13 is PB5"). A symbol pin written
+  `PB5/D13` is fine: it states the port pin.
 - A `Pad` / `Pin Number` column may be present as well; it is recorded in
   `pinmap.json` and never used to choose the GPIO. A file that has *only*
   a pad column is refused (`F005`).
 - Supply, ground, USB, crystal and similar pins of the MCU symbol are
   recognised and accounted for as non-GPIO pins; they need no special
   handling. A symbol pin PinmapGen does not know can be excluded with
-  `--ignore-pin NAME`.
+  `--ignore-pin NAME` — the whole name, no wildcards, and never a pin
+  PinmapGen recognises as a GPIO (`E206`). See
+  [diagnostics.md](diagnostics.md#leaving-a-pin-out---ignore-pin).
 - A damaged row (unbalanced quote, too many fields, missing net or pin
   for the selected MCU) is an error naming the line.
 

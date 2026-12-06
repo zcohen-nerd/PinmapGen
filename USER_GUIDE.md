@@ -143,7 +143,17 @@ Warnings:
 
 Notices (never block): a bare number accepted because of
 `--allow-numeric-pins`, a pin left out with `--ignore-pin`, a net name
-that had to be renamed to become a valid identifier.
+that had to be renamed to become a valid identifier, and a part whose name
+does not say which chip it is (the MCU type could not be checked).
+
+Errors that are new in 0.6.0 and worth knowing before a first run:
+
+- **Board labels** (`D13`, `A0`, `LED1`) in the pin column are refused
+  (`E205`); use the chip's pin name. The message names it.
+- **Wrong MCU type**: if the part's name says it is another chip than the
+  MCU type you chose, the run stops (`E303`).
+- **nRF52840 + Arduino**: no Arduino header is generated for this chip
+  (`E402`); untick Arduino / pass `--no-arduino`.
 
 All of them appear in CLI output, Fusion dialogs, and the JSON `diagnostics` array.
 
@@ -262,7 +272,9 @@ python -m tools.pinmapgen.cli \
   `<out-root>/pinmapgen-invalid/`, each labelled INVALID, and the exit code
   is still 3.
 - `--allow-numeric-pins` accepts bare numbers in the pin column as logical
-  GPIO numbers; `--ignore-pin NAME` leaves a symbol pin out of the pin map.
+  GPIO numbers; `--ignore-pin NAME` leaves a symbol pin out of the pin map
+  (whole name only; refused for any pin PinmapGen recognises as a GPIO, and
+  every exclusion is listed in the console, `pinmap.json` and `PINOUT.md`).
 - `--diagnostics-file` writes a JSON report of the run.
 - `--no-micropython`, `--no-arduino`, `--no-markdown` skip individual
   output formats (the canonical `pinmap.json` is always written); Mermaid
@@ -318,6 +330,10 @@ python -m tools.pinmapgen.watch hardware/exports --mermaid --interval 1.0
 | `No entries found for MCU reference 'U1'` | Reference designator missing from the export | Verify the schematic designator and rerun |
 | `ERROR [E201] ... is not a known <MCU> pin name` | A pin name the MCU profile doesn't recognize | Use the MCU's pin name; if the pin is not a firmware signal, `--ignore-pin NAME` |
 | `ERROR [E202] ... is a bare number` | The pin column holds a number, which may be a pad number | Export pin names, or pass `--allow-numeric-pins` if they really are GPIO numbers |
+| `ERROR [E205] ... is an Arduino board label` | The pin column holds a board label such as `D13` | Write the chip's pin name; the message names it for the reference board |
+| `ERROR [E303] ... but the selected profile is '...'` | The part's name says it is a different chip | Correct the MCU type, the reference designator or the part name |
+| `ERROR [E402] The Arduino header ... cannot be generated for NRF52840` | No verified Arduino pin numbers exist for nRF52840 boards | Untick Arduino / pass `--no-arduino` |
+| `NOTICE [N302] ... could not be checked against the schematic` | The part's name contains no part number PinmapGen recognises | Nothing to fix; confirm the MCU type yourself |
 | `Validation FAILED (...). No output files were written.` | Errors (or warnings under `--strict`) blocked the run | Fix what the messages above it name; `--allow-errors` writes inspectable INVALID files |
 | `Error: CSV file not found` | Path typo or export missing | Regenerate export and confirm path |
 | `Unknown MCU profile '...'` | Typo in `--mcu` | Run `--list-mcus` for the valid names |

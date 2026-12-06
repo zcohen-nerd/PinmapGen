@@ -47,8 +47,62 @@ left out. `--verbose` and `--diagnostics-file` show all of them.
 | `--strict` | Warnings block too. Recommended for CI. |
 | `--allow-errors` | Debugging aid. When the pin map has errors, the files are still written — into `<out-root>/pinmapgen-invalid/`, never next to valid outputs — and every one is labelled INVALID (the Arduino header starts with `#error`, the MicroPython module raises on import). The exit code is still `3`. It never overrides a fatal error, never invents a pin for a rejected connection, and cannot be combined with `--strict`. |
 | `--allow-numeric-pins` | Accept a bare number in the pin column as a logical GPIO number (`4` → `GP4`). Off by default: a bare number in a netlist is usually a package pad number, and pad 4 is not GPIO 4. Each accepted number is reported (`N201`). |
-| `--ignore-pin NAME` | Leave this MCU symbol pin out of the pin map (repeatable). For a pin PinmapGen does not recognise and that firmware does not need. Each use is reported (`N203`) and recorded in `pinmap.json`. |
+| `--ignore-pin NAME` | Leave this MCU symbol pin out of the pin map (repeatable). Only for a pin name PinmapGen does not recognise and that firmware does not need - see [Leaving a pin out](#leaving-a-pin-out---ignore-pin). |
 | `--diagnostics-file PATH` | Write a JSON report of the run — on success and on failure. |
+
+## Leaving a pin out (`--ignore-pin`)
+
+Some schematic symbols have pins that are not pins of the MCU at all - a
+test point, a shield, a mechanical pad. PinmapGen reports a name it does
+not recognise as an error (`E201`), because an unknown name may just as
+well be a mistyped GPIO. `--ignore-pin NAME` is how you say "I have looked
+at this one; leave it out".
+
+- **The name must match the whole pin name.** Upper and lower case are not
+  distinguished; there are no wildcards, prefixes or lists. `--ignore-pin
+  TP1` does not match `TP10`. A name containing `*` or `?`, or an empty
+  name, is a command-line error (exit `2`).
+- **Only an unrecognised name can be left out.** If the name is a GPIO of
+  the MCU in any spelling PinmapGen accepts (`GP2`, `GPIO2`, `IO2`), a bare
+  number, or a name the profile refuses (`D13`), the option is refused
+  (`E206`), the run fails with exit `3`, and the connection is handled as
+  if the option had not been given. There is no override: a connected
+  GPIO that is missing from the pin map is missing from the firmware.
+- **A recognised non-GPIO pin needs no option.** `GND`, `VCC`, `XIN` and
+  the like are already accounted for (`I201`); naming one changes nothing.
+- **Every exclusion is on record.** Each one is a notice on the console
+  (`N203`, with net, pin and source line), an entry of kind `ignored` in
+  the `connections` list of `pinmap.json`, part of
+  `metadata.accounting.ignored`, a line in `PINOUT.md`, and counted in a
+  closing console line: `Left out at your request (--ignore-pin): 1
+  connection(s)`.
+- **A name that matched nothing is reported** (`N204`), so a typing
+  mistake in the option does not pass unnoticed.
+
+## Is this the right MCU profile?
+
+`--mcu` chooses the pin definitions and `--mcu-ref` chooses the part;
+nothing in a netlist forces the two to agree. PinmapGen compares the
+profile with what the input says the part is - the `Component` column of
+a CSV, or the device set, device and value of the part in an EAGLE
+schematic - and looks there for a manufacturer's part number.
+
+| What the text says | Result |
+|--------------------|--------|
+| The profile's device (`RP2040`, `ESP32-WROOM-32E` for `esp32`, `STM32G071RBT6` for `stm32g0`) | Recorded (`I203`). |
+| Another device PinmapGen has a profile for, or a device of another manufacturer's family | **Error** (`E303`), exit `3`, nothing written. Correct `--mcu`, `--mcu-ref` or the component text. |
+| A related device PinmapGen has no profile for (`ESP32-S2` with `esp32`, `STM32F401` with `stm32f411`), or two different devices | Warning (`W307`): the pin map was built, but the profile may not fit. Blocks with `--strict`. |
+| Nothing PinmapGen recognises (`U1`, `MCU`, a board or module name without the chip's part number), or no text at all | Notice (`N302`): the profile **was not checked**. The run continues. |
+
+What this check does not do: it does not read reference designators, pin
+names or net names; it does not compare pin counts or packages; and it
+never treats missing text as agreement. A `matched` result means the
+component text names the device family the profile is written for - not
+that every package and variant of that family has the same pins. A custom
+profile (`--profile-dir`) is never matched, because PinmapGen has no
+device names for it. The result is recorded in `pinmap.json` as
+`metadata.mcu_identity` (`status`: `matched`, `mismatch`, `uncertain` or
+`not-established`, with the text that was read).
 
 ## The status line
 
@@ -171,10 +225,13 @@ is the area: `1` reading the input, `2` pin names, `3` the pin map,
 | `E202` | `pin-numeric-ambiguous` | The pin is a bare number (see `--allow-numeric-pins`). |
 | `E203` | `pin-numeric-unsupported` | A bare number on an MCU whose pins are not numbered (ports such as `PA5`). |
 | `E204` | `pin-decorated-ambiguous` | A compound pin name that names more than one pin. |
-| `E205` | `pin-name-rejected` | A name the profile declares ambiguous (for example `ADC0` on RP2350, which is a different pin on each package). |
+| `E205` | `pin-name-rejected` | A name the profile refuses because it does not identify one pin of the MCU: a board label such as `D13`, `A0` or `LED1` (the pin depends on the board), or a name that is a different pin on each package (`ADC0` on RP2350). The message names the pin to write instead where there is a reference board. |
+| `E206` | `ignore-pin-refused` | `--ignore-pin` named a pin PinmapGen recognises as a GPIO (or a name it refuses). The pin was not left out. |
 | `E301` | `pin-conflict` | One MCU pin is connected to more than one net. |
 | `E302` | `no-signal-pins` | None of the connections is a GPIO. |
+| `E303` | `mcu-identity-mismatch` | The input says the selected part is a different device from the one the profile describes. |
 | `E401` | `output-unrepresentable` | A pin has no value in a selected output format (for example no Arduino pin number). Deselect the format or move the signal. |
+| `E402` | `arduino-numbering-unavailable` | The Arduino header cannot be generated for this MCU at all, because PinmapGen has no verified Arduino pin numbers for it (nRF52840). Use `--no-arduino`. |
 
 ### Warnings (exit 0; exit 3 with `--strict`)
 
@@ -186,7 +243,7 @@ is the area: `1` reading the input, `2` pin names, `3` the pin map,
 | `W304` | `output-role-on-input-only-pin` | An output-style net is on an input-only pin. |
 | `W305` | `multi-pin-net` | One net is on several MCU pins. The firmware files define one indexed constant per pin (`NET_1`, `NET_2`, in pin order) and no constant named after the net alone. |
 | `W306` | `lonely-differential-half` | Only one half of a differential pair was found. |
-| `W401` | `arduino-numbering-core-specific` | The Arduino pin numbers are only right for some cores. |
+| `W307` | `mcu-identity-uncertain` | The input names a related device PinmapGen has no profile for, or names several devices; the profile may not fit. |
 | `W402` | `micropython-port-missing` | MicroPython does not run on this MCU. |
 | `W501` | `stale-artifact-not-owned` | An output file of a format not selected in this run exists and was not removed (edited, or not written by PinmapGen). |
 
@@ -199,7 +256,9 @@ is the area: `1` reading the input, `2` pin names, `3` the pin map,
 | `N201` | `numeric-pin-accepted` | A bare number was taken as a GPIO number (`--allow-numeric-pins`). |
 | `N202` | `decorated-pin-name` | A compound pin name such as `GPIO5/SDA` was reduced to its pin. |
 | `N203` | `pin-ignored-by-user` | A pin was left out because of `--ignore-pin`. |
+| `N204` | `ignore-pin-unused` | An `--ignore-pin` name matched no pin of the part. |
 | `N301` | `identifier-renamed` | A constant was renamed (reserved word or collision). |
+| `N302` | `mcu-identity-not-established` | The input does not say, in a form PinmapGen recognises, what device the selected part is; the choice of profile was not checked. |
 | `N501` | `stale-artifact-removed` | An output file from an earlier run was removed. |
 | `N502` | `interrupted-run-recovered` | An interrupted run was rolled back. |
 | `N503` | `stale-lock-removed` | An abandoned lock file was removed. |
@@ -208,6 +267,26 @@ is the area: `1` reading the input, `2` pin names, `3` the pin map,
 | `I101` | `unconnected-pin-row` | A row with no net (unconnected pin). |
 | `I201` | `non-gpio-connections` | Connections to recognised non-GPIO pins (supply, ground, USB, ...) were accounted for and left out of the pin map. |
 | `I202` | `duplicate-connection` | The same connection was stated twice; counted once. |
+| `I203` | `mcu-identity-matched` | The input names the device of the selected profile. |
+| `I204` | `gpio-capable-pin-not-mapped` | A connection was left out as a non-GPIO pin although the MCU can also use that pin as a GPIO (QSPI pins of the RP2040/RP2350, USB pins of the RP2350, `VDD_SPI` of the ESP32-C3). If the design uses it as a GPIO, it is not in the pin map. |
 
 Codes are stable identifiers: a code is never reused for a different
 meaning. New codes may be added in any release.
+
+## Files kept from a failed run (`pinmapgen-invalid/`)
+
+`--allow-errors` writes its files into `<out-root>/pinmapgen-invalid/`.
+PinmapGen **never deletes that folder**, so that the files are still there
+when you come back to look at them:
+
+- every file in it is labelled INVALID, the Arduino header stops the build
+  with `#error` and the MicroPython module raises on import;
+- each file carries the generation id, input file name and input digest of
+  the run that wrote it, so it can be told apart from the current output;
+- nothing in the current output set (`pinmaps/pinmap.manifest.json`)
+  refers to it, and a later `--allow-errors` run replaces its contents;
+- a later *successful* run leaves it alone and prints a `Note:` line
+  saying that the folder holds an earlier run's invalid files.
+
+Delete the folder yourself when you no longer need it. Do not add it to an
+include path or copy from it, and keep it out of version control.

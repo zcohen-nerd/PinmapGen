@@ -243,6 +243,22 @@ ESP32-S3, ESP32-C3, STM32G0, STM32F411, STM32H743, nRF52840, ATmega328P,
 ATmega2560, ATSAMD21, ATSAMD51). For custom TOML profiles, run the CLI
 directly with `--mcu <profile> --profile-dir <dir>`.
 
+Three things to know when choosing the profile (all new in 0.6.0):
+
+- **nRF52840 and ATSAMD51: untick Arduino.** No Arduino header is generated
+  for these chips; with the box ticked the run fails (`E402` / `E401`) and
+  writes nothing.
+- **The profile is compared with the part's device name**, which the export
+  writes into the `Component` column. If the device name says the part is
+  a different chip, the run fails (`E303`). If the name contains no part
+  number PinmapGen recognises, the log says the profile was not checked
+  (`N302`) and the run continues.
+- **Pin names must be the chip's own.** Symbol pins named with board labels
+  (`D13`, `A0`, `LED1`) are refused (`E205`).
+
+These behaviours are implemented in the Python CLI and tested there; they
+have not been exercised from inside Fusion.
+
 ### Version control integration
 
 Commit generated files alongside the schematic for:

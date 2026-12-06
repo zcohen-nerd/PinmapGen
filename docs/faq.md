@@ -21,6 +21,20 @@ ATSAMD21, and ATSAMD51 — run `--list-mcus` for the live list with
 descriptions. Adding a new MCU means writing a small TOML file (no
 code); see [extending.md](extending.md).
 
+A profile describes the chip, not a development board: pin names must be
+the chip's own (`PB5`, not `D13`), and the Arduino header is not available
+for nRF52840 and ATSAMD51 because PinmapGen has no verified Arduino pin
+numbers for boards with those chips.
+
+### How does PinmapGen know I picked the right MCU?
+
+Only from the part's name in the input (the `Component` column, or the
+device name and value in an EAGLE schematic). If it contains another
+chip's part number, the run stops; if it contains none that PinmapGen
+recognises, you are told that the choice was not checked. It does not
+inspect the package, the pin count or the pin names. See
+[diagnostics.md](diagnostics.md#is-this-the-right-mcu-profile).
+
 ### Does it need internet access?
 
 No. PinmapGen is stdlib-only and runs entirely offline.

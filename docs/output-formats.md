@@ -112,7 +112,7 @@ derived from the same data.
 | `connections` | One entry for every connection of the MCU read from the input. `kind` is `gpio` (in `pins`), `non_gpio` (supply, ground, USB, crystal, … — recognised, not a firmware pin), `duplicate` (same connection stated twice), `ignored` (`--ignore-pin`) or `rejected` (an error). `metadata.accounting` holds the totals, which always add up. |
 | `diagnostics` | Every message of the run about the input and the pin map, with code, severity and — where known — source line, net and pin. |
 | `pin_roles`, `bus_groups`, `differential_pairs` | Inferred from **net names** (`I2C0_SDA`, `…_P`/`…_N`). A convenience, not electrical verification. |
-| `metadata` | Counts and the profile's special-function tables. `validation_errors`, `validation_warnings` and `dropped_pins` are older summaries of `diagnostics`, kept for existing consumers. |
+| `metadata` | Counts and the profile's special-function tables. `accounting` holds the totals of `connections` by kind. `mcu_identity` records what the input says the selected part is and how that compares with the profile (`status`: `matched`, `mismatch`, `uncertain` or `not-established` — the last means the profile was **not** checked). `validation_errors`, `validation_warnings` and `dropped_pins` are older summaries of `diagnostics`, kept for existing consumers. |
 | `generated` | Generator name and version, timestamp (the epoch under `--reproducible`). |
 | `generation` | Run id, `valid` (false only for `--allow-errors` output), `status`, and the options that influence the result. |
 | `source` | Input file name, format, SHA-256 of its bytes, and `connectivity_sha256` — a digest of the *meaning* of the input (the MCU's mapped and non-GPIO connections) that does not change with row order, column order, delimiter or quoting. |
@@ -238,8 +238,8 @@ headers for two MCUs of one board can be included together.
 |------------|-------------------------|
 | RP2040 / RP2350 / ESP32 | the GPIO number |
 | STM32 | the core's pin name (`PA5`) |
-| ATmega328P / ATmega2560 / ATSAMD21 | the Arduino pin number of the reference board (Uno / Mega 2560 / Zero), `A0`… for analog pins |
-| nRF52840 | the raw Nordic pin number (`P1.02` → `34`); only right for cores that number pins that way (`W401`) |
+| ATmega328P / ATmega2560 / ATSAMD21 | the Arduino pin number of the reference board (Uno / Mega 2560 / Zero), `A0`… for analog pins. The header names the board; on a board that numbers the chip differently the values are wrong |
+| nRF52840 | none — no Arduino header is generated. Each nRF52840 board's Arduino core assigns its own pin numbers (the Nordic number of `P1.02`, 34, is not Arduino pin 34 on a Feather nRF52840), and PinmapGen has no verified table for any board. The run fails with `E402`; use `--no-arduino` |
 | ATSAMD51 | none available — the run fails with `E401`; use `--no-arduino` |
 
 A pin that has no value in this format is an error (`E401`) and nothing is
@@ -289,7 +289,9 @@ The numbering does not depend on the order of rows in the input.
 Human-readable pinout for design reviews and lab handouts:
 
 - provenance list (generator, generation id, source, profile, MCU reference)
-- overview counts
+- overview counts, and — when `--ignore-pin` left anything out — the list
+  of those connections, so the document does not present a pin map as
+  complete when it is not
 - special-function pins in use
 - single-ended pin table (net, pin, function, notes)
 - multi-pin net table with the firmware constants, when there are any
@@ -324,6 +326,12 @@ inspection only. Every file says so and is unusable as firmware input:
 
 Rejected connections appear in `connections` with `kind: "rejected"`; no
 pin is made up for them.
+
+The folder is never deleted automatically. A later successful run leaves
+it as it is and says on the console that it holds an earlier run's invalid
+files; its own files carry a different generation id and source digest.
+Delete it when you are done, and keep it out of include paths and version
+control. Retention policy: [diagnostics.md](diagnostics.md#files-kept-from-a-failed-run-pinmapgen-invalid).
 
 ---
 

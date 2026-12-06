@@ -47,6 +47,13 @@ them (run `ls tests/` for the full current list):
   only - nothing here runs a ULP in Fusion) and `test_v060_packaging.py`
   (version consistency, sdist contents, workflow hygiene).
   `v060_support.py` holds their shared helpers.
+- **0.6.0 corrective pass:** `test_v060_corrective.py` (no Arduino pin
+  numbers for nRF52840; board labels refused; the MCU profile checked
+  against the part's name; `--ignore-pin` cannot remove a GPIO; non-GPIO
+  pin lists as verified against the manufacturers' documents; multi-pin
+  nets; retained invalid artifacts). Its expected values are written out
+  by hand from the documents named in
+  `docs/releases/0.6.0/VERIFICATION_REPORT.md`.
 - **End-to-end:** `test_integration.py` (spawns the CLI as a subprocess)
 - `fixtures/` — sample input data used by the tests. Everything under
   `fixtures/v060/` is synthetic (written by hand for a test), not an

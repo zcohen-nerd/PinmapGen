@@ -95,16 +95,21 @@ allow_numeric    = true          # Bare numbers CAN be read as pins ("0" → "P0
 regex  = "GPIO(\\d+)"
 output = "P{0}"
 
-# Direct name aliases (keys are matched case-insensitively).
+# Direct name aliases (keys are matched case-insensitively). Only for a
+# name that is a function of exactly one pin of the chip on every board and
+# package (a debug or reset function, a fixed analog channel). Never for a
+# board label - see "rejected" below.
 [normalization.aliases]
-RESET = "P0"
-LED   = "P13"
+SWDIO = "P13"
 
 # Names that must NOT be guessed: the value is the explanation shown to the
 # user (error E205). Use it for a name that means different pins on
-# different packages or boards.
+# different packages or boards - D13, A0, LED, BUILTIN and other
+# development-board labels belong here, with the pin the label has on a
+# named reference board, so the user knows what to write instead.
 [normalization.rejected]
 ADC0 = "ADC channel names differ between packages; name the GPIO instead"
+LED  = "LED is a board label, not a pin name; on the Example board it is P13"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -153,7 +158,28 @@ pins     = { mosi = "configurable", miso = "configurable", sck = "configurable" 
 category = "supply"
 names    = ["VDD", "VDDA"]
 patterns = ["VDD_?\\d+"]          # optional regexes (full match)
+
+# A pin that is normally something else but that the chip can also drive as
+# a GPIO (flash pins, USB pins) may be listed only with a gpio_capable
+# note. Every use of such a pin is then reported (I204) with this text, so
+# a design that does use it as a GPIO is not left out without a word.
+[[non_gpio]]
+category     = "flash"
+names        = ["QSPI_SS"]
+gpio_capable = "QSPI_SS normally selects the flash; the chip can also use it as a GPIO."
 ```
+
+Rules for `[[non_gpio]]` (they are what keeps a connection from vanishing):
+
+- List a name only if the manufacturer's pin table shows it is never a
+  GPIO, and say in a comment which document and table that is.
+- A pin that is a GPIO with an extra function (a reset or crystal function
+  on a port pin) is **not** a non-GPIO pin. Leave it out; its port name
+  resolves, and a symbol name such as `PC6/RESET` resolves to the port pin.
+- Pins that exist only on a board or module (`VBUS`, `VSYS`, `3V3_EN`) go
+  in category `board_power`, never in `supply`.
+- Do not add a name because a net of that name is usually a rail. Pins are
+  classified by pin name only, never by net name.
 
 ### What happens to a pin name
 

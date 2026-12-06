@@ -39,6 +39,29 @@ a CI job or a script.
   RP2350B silently. Name the GPIO.
 - **Arduino output for a pin without a pin number is an error** (`E401`),
   not `#define NAME 255`. ATSAMD51 has no pin table: use `--no-arduino`.
+- **No Arduino header for nRF52840** (`E402`). Earlier versions wrote the
+  Nordic pin number (`P1.02` → 34) as the Arduino pin number, which
+  addresses a different pin on boards whose core has its own numbering,
+  the Adafruit Feather nRF52840 among them. PinmapGen has no verified
+  table for any nRF52840 board, so the run now fails unless `--no-arduino`
+  is given; the other formats are unaffected.
+- **Board labels are refused as pin names** (`E205`): `D0`–`D13`, `A0`–`A5`
+  and `LED` on ATmega328P; `D0`–`D13`, `A0`–`A15` on ATmega2560; `D0`–`D13`,
+  `A0`–`A5`, `SDA`, `SCL` on ATSAMD21; `SDA`, `SCL` on ATSAMD51; `LED1`,
+  `LED2` on nRF52840. They were read as the pins of one particular board
+  (Uno, Mega 2560, Zero, nRF52840 DK). The message names that pin; write
+  the chip's pin name instead.
+- **STM32G0: `BOOT1` is refused** (`E205`) and PB2 is no longer described
+  as a BOOT1 strapping pin. The STM32G0 has no BOOT1 pin.
+- **The MCU profile is checked against the part's name.** A `Component`
+  value (or EAGLE device name / value) that names a different device is an
+  error (`E303`); a related device without its own profile is a warning
+  (`W307`); text without a recognised part number, or none, is a notice
+  that the profile was not checked (`N302`).
+- **`--ignore-pin` cannot remove a GPIO.** It leaves out only a pin name
+  PinmapGen does not recognise; for a GPIO, a bare number or a refused
+  name it is itself refused (`E206`). The name must match the whole pin
+  name; `*`, `?` and empty names are command-line errors.
 - Malformed CSV records (unbalanced quote, too many fields, missing net or
   pin for the selected MCU, line break inside a name) are errors
   (`E101`–`E104`) instead of being skipped or merged. The same applies
@@ -61,6 +84,21 @@ a CI job or a script.
 - `--allow-errors` (debugging aid: writes INVALID-labelled files into
   `<out-root>/pinmapgen-invalid/`, exit code still 3),
   `--allow-numeric-pins`, `--ignore-pin NAME`, `--diagnostics-file PATH`.
+  The `pinmapgen-invalid/` folder is never deleted automatically; a later
+  successful run says that it holds an earlier run's files.
+- Every `--ignore-pin` exclusion is listed on the console (`N203` and a
+  closing count), in `pinmap.json` (`connections` kind `ignored`,
+  `metadata.accounting.ignored`) and in `PINOUT.md`; a name that matched
+  nothing is reported (`N204`).
+- `metadata.mcu_identity` in `pinmap.json`: what the input says the part
+  is and how that compares with the profile.
+- Profiles: `gpio_capable` on a `[[non_gpio]]` group, for a pin that is
+  normally not a GPIO but that the chip can drive as one (QSPI pins of the
+  RP2040/RP2350, USB pins of the RP2350, `VDD_SPI` of the ESP32-C3). Each
+  use is reported (`I204`).
+- The Arduino header for ATmega328P, ATmega2560 and ATSAMD21 states which
+  board's pin numbers it contains (Uno, Mega 2560, Zero).
+- `docs/ROADMAP.md`.
 - A machine-readable last line on stdout:
   `PINMAPGEN-STATUS: result=... exit=... errors=... outputs=...`.
 - **Transactional output.** All files of a run are staged, verified and
@@ -108,6 +146,11 @@ a CI job or a script.
   still reported success (PMG-008, PMG-009).
 - The same connection given twice (`GP5` and `GPIO5`) was reported as a
   net on two pins (PMG-035).
+- The non-GPIO pin lists of all thirteen profiles were checked against the
+  manufacturers' pin tables (PMG-009); the sources are named in each
+  profile and in the verification report.
+- The Mermaid diagram listed the pins of a multi-pin net in a different
+  order (`GP10, GP2`) from every other output (`GP2, GP10`).
 - Output depended on the order of rows for multi-pin nets (PMG-007).
 - A failure while writing could leave a mix of new and old files; files of
   a deselected format stayed behind looking current (PMG-011, PMG-012).
@@ -137,9 +180,18 @@ a CI job or a script.
 - The ULP changes are not verified inside Fusion Electronics.
 - One RP2350 profile serves both packages and does not check which one is
   fitted; per-package profiles are planned for 0.7.0.
-- The non-GPIO pin lists of the STM32G0, ATmega328P and ATmega2560
-  profiles, and the Raspberry Pi Pico board-power names, were not checked
-  against a vendor symbol or datasheet.
+- nRF52840 has no Arduino output, and the Arduino pin numbers for
+  ATmega328P, ATmega2560 and ATSAMD21 are those of one reference board
+  each. Per-board numbering is planned for 0.7.0.
+- The MCU check reads part numbers in the component text only. It does
+  not compare packages or pin counts, and it cannot check a custom
+  profile.
+- The nRF52840 non-GPIO pin list was checked against Product Specification
+  v1.1, obtained from a distributor's copy because Nordic's site refuses
+  automated download; the current revision was not compared.
+- `3V3(OUT)` and `3V3_OUT` (Raspberry Pi Pico symbol spellings) are
+  accepted as board power pins by convention; the Pico datasheet text
+  calls the pin `3V3`.
 - The watcher still does not generate on start.
 
 ## [0.5.2] - 2026-08-31

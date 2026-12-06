@@ -191,6 +191,45 @@ own pin name (`python -m tools.pinmapgen.cli profiles check <mcu>` lists
 them). If it is a pin of the symbol that firmware does not need and
 PinmapGen does not know, exclude it explicitly with `--ignore-pin NAME`.
 
+### E205: "Pin name 'D13' ... is not accepted ... is an Arduino board label"
+
+The pin column holds a board label (`D13`, `A0`, `LED1`, `SDA` on a SAMD
+board) instead of the chip's pin name. Which pin a label stands for depends
+on the board, so PinmapGen does not choose one. The message names the pin
+on the reference board — "on the Arduino Uno D13 is PB5" — write that name
+if your board is wired like the reference board, or the pin your board
+really uses. Versions before 0.6.0 accepted these labels; the
+[migration guide](releases/0.6.0/MIGRATION_GUIDE.md) lists what each one
+used to mean.
+
+### E206: "--ignore-pin was refused for pin '...'"
+
+`--ignore-pin` named a pin that PinmapGen recognises as a GPIO of the MCU.
+It only leaves out names it does *not* recognise. Remove the option; if the
+signal really must not be in the pin map, disconnect it or rename the net
+in the schematic so that the pin map and the schematic agree.
+
+### E303: "The input describes U1 as '...', which names ..., but the selected profile is '...'"
+
+The part's name says it is a different chip from the MCU type you chose.
+Either `--mcu` is wrong, `--mcu-ref` points at the wrong part, or the part
+is misnamed in the schematic — the message suggests which. There is no
+option to skip this check; correct whichever of the three is wrong.
+
+### E402: "The Arduino header ... cannot be generated for NRF52840"
+
+PinmapGen has no verified Arduino pin numbers for nRF52840 boards. Run
+again with `--no-arduino` (in the Fusion dialog, untick **Arduino**); the
+MicroPython, Markdown, Mermaid and JSON outputs are generated as usual. In
+Arduino code, use the pin names your board's core defines.
+
+### N302: "... could not be checked against the schematic"
+
+Not an error. The input does not contain a part number PinmapGen
+recognises for the selected part (no `Component` column, or text such as
+`U1` or a board name), so nothing confirmed that `--mcu` is right. Check it
+yourself, or put the chip's part number in the component name.
+
 ### E202: "Pin '...' on net '...' is a bare number"
 
 See [Pin numbers look wrong](#pin-numbers-look-wrong).

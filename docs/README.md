@@ -16,6 +16,7 @@ deeper on one topic each:
 | [pinmap.schema.json](pinmap.schema.json) | JSON Schema for `pinmap.json` (schema version 1.x) |
 | [extending.md](extending.md) | Adding a new MCU as a TOML profile — no code required |
 | [FUSION_TEST_GUIDE.md](FUSION_TEST_GUIDE.md) | Manual test plan for the ULPs inside Fusion — the one part CI can't run |
+| [ROADMAP.md](ROADMAP.md) | Planned milestones from 0.6.0 to a 1.0 published through the Autodesk Fusion App Store |
 
 Fusion 360 specifics (installing and running the ULPs) live next to the
 scripts themselves in

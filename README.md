@@ -194,11 +194,22 @@ PinmapGen knows the pin rules for 13 microcontrollers out of the box:
 | STM32 Nucleo / custom STM32G0 | `stm32g0` |
 | "BlackPill" (STM32F411) | `stm32f411` |
 | STM32H743 board | `stm32h743` |
-| nRF52840 (Feather nRF52840, DK) | `nrf52840` |
+| nRF52840 (Feather nRF52840, DK) | `nrf52840` (no Arduino header — see [known limits](#current-status--known-limits)) |
 | Arduino Uno / Nano | `atmega328p` |
 | Arduino Mega 2560 | `atmega2560` |
 | Arduino Zero / Adafruit M0 | `atsamd21` |
 | Adafruit M4 boards | `atsamd51` |
+
+The MCU type describes the **chip**, not the board around it. Pin names in
+your schematic must be the chip's own (`PB5`, `PA17`, `P0.13`): board labels
+such as `D13`, `A0` or `LED1` are refused, and the message tells you which
+pin that label is on the reference board (error `E205`).
+
+PinmapGen also checks the MCU type against what the schematic says the part
+is. If the part is called `ESP32-WROOM-32E` and you chose `rp2040`, the run
+stops (error `E303`). If the part's name does not contain a part number
+PinmapGen recognises, it says that the choice was not checked (notice
+`N302`) and carries on.
 
 Using a chip that isn't listed? You can add one by writing a small text file —
 no programming required. See [docs/extending.md](docs/extending.md).
@@ -328,13 +339,28 @@ get before installing anything:
   does not check which one you have; `ADC0`–`ADC7` are refused as pin names
   because they mean different pins on the two packages. Name the GPIO.
 - **Arduino output** needs a pin-number table for the MCU. ATSAMD51 has
-  none, so use `--no-arduino` there. nRF52840 values are raw Nordic pin
-  numbers: they are **wrong on boards whose Arduino core renumbers pins,
-  including the Feather nRF52840**. Every run warns about this (`W401`,
-  which stops a `--strict` run); use `--no-arduino` on such a board.
+  none (`E401`) and **nRF52840 has none either** (`E402`): Arduino pin
+  numbers on nRF52840 boards come from each board's own table, and
+  PinmapGen has no verified table for any of them, so it writes no Arduino
+  header for that chip rather than numbers that are wrong on your board.
+  Use `--no-arduino` for both; the other formats are unaffected. For
+  ATmega328P, ATmega2560 and ATSAMD21 the numbers are those of the Arduino
+  Uno, Mega 2560 and Zero — the header says so — and are wrong for a board
+  that numbers the same chip differently.
+- **Board labels are not pin names.** `D13`, `A0`, `LED1` and the like are
+  refused (`E205`); see the [migration
+  guide](docs/releases/0.6.0/MIGRATION_GUIDE.md) for the former mappings.
+- **The MCU check is only as good as the part's name.** It recognises
+  manufacturer part numbers in the `Component` column (or the EAGLE device
+  name and value). It does not compare packages or pin counts.
 - `normalize.py`'s `RP2040Profile` shim is deprecated; it still ships in
   0.6.0 and will be removed before 1.0.0 (no earlier than 0.8.0). Use
   `profile_registry` for new code.
+
+---
+
+Where the project is heading, release by release, is in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
 
