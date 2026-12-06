@@ -68,16 +68,20 @@ class TestZeroPaddedNormalization(unittest.TestCase):
     def test_samd21_unpadded_with_p(self):
         self.assertEqual(self.samd21.normalize_pin_name("PA2"), "PA02")
 
-    def test_samd21_unpadded_bare_port(self):
-        self.assertEqual(self.samd21.normalize_pin_name("B8"), "PB08")
+    def test_samd21_bare_port_letter_is_rejected(self):
+        # 0.6.0: "B8"/"A6" are not SAMD pin names; guessing PB08/PA06 from
+        # them mapped Arduino board labels onto the wrong pins.
+        for name in ("B8", "A6"):
+            with self.assertRaises(ValueError):
+                self.samd21.normalize_pin_name(name)
 
     def test_samd51_unpadded_with_p(self):
         self.assertEqual(self.samd51.normalize_pin_name("PA4"), "PA04")
 
     def test_stm32_stays_unpadded(self):
         # STM32 canonical names are NOT padded; ensure no regression.
-        self.assertEqual(self.stm32.normalize_pin_name("A5"), "PA5")
         self.assertEqual(self.stm32.normalize_pin_name("PA5"), "PA5")
+        self.assertEqual(self.stm32.normalize_pin_name("GPIOA5"), "PA5")
 
 
 class TestNrfUsbPinData(unittest.TestCase):
@@ -220,9 +224,16 @@ class TestArduinoFamilyMacros(unittest.TestCase):
         )
         self.assertNotIn("setClockDivider", header)
 
-    def test_unmapped_pin_flagged_in_comment(self):
+    def test_unmapped_pin_stops_the_build(self):
+        # 0.6.0: a pin with no Arduino number gets an #error, never a
+        # usable-looking placeholder value.
         header = self._header("atmega328p", {"XTAL_NET": ["PB6"]})
-        self.assertIn("no Arduino pin mapping", header)
+        self.assertIn(
+            '#error "PinmapGen: XTAL_NET (PB6) has no Arduino pin number',
+            header,
+        )
+        self.assertNotIn("#define XTAL_NET", header)
+        self.assertNotIn("255", header)
 
 
 if __name__ == "__main__":

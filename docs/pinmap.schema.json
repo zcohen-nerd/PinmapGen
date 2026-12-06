@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/zcohen-nerd/PinmapGen/main/docs/pinmap.schema.json",
+  "title": "PinmapGen pinmap.json",
+  "description": "Contract for pinmaps/pinmap.json as written by the PinmapGen command line, schema version 1.x. Within major version 1, later minor versions only ADD optional fields; consumers must ignore fields they do not know. A change that removes or re-types a field increments the major version.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "mcu",
+    "mcu_ref",
+    "pins",
+    "identifiers",
+    "connections",
+    "diagnostics",
+    "differential_pairs",
+    "bus_groups",
+    "pin_roles",
+    "metadata",
+    "generated",
+    "generation",
+    "source",
+    "profile"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this contract, MAJOR.MINOR.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "mcu": {
+      "description": "Name of the MCU profile that was used (lower case).",
+      "type": "string",
+      "minLength": 1
+    },
+    "mcu_ref": {
+      "description": "Reference designator of the MCU in the schematic.",
+      "type": "string",
+      "minLength": 1
+    },
+    "pins": {
+      "description": "Net name -> canonical MCU pins on that net, in natural order. A net with more than one pin is a multi-pin net (diagnostic W305).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "identifiers": {
+      "description": "Net name -> the constant name(s) used for it in the generated firmware files. A string for a single-pin net; for a multi-pin net an array with one name per pin, in the same order as pins[net].",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/identifier" },
+          {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/identifier" }
+          }
+        ]
+      }
+    },
+    "connections": {
+      "description": "Ledger with one entry per connection of the MCU read from the source, sorted by net and pin. Every entry has exactly one kind; metadata.accounting holds the totals.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/connection" }
+    },
+    "diagnostics": {
+      "description": "Every finding of the run about the input and the pin map (INFO and above). Findings about the output directory are not included.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    },
+    "differential_pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["positive", "negative"],
+        "properties": {
+          "positive": { "type": "string" },
+          "negative": { "type": "string" }
+        }
+      }
+    },
+    "bus_groups": {
+      "description": "Group label -> net names.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "pin_roles": {
+      "description": "Net name -> role inferred from the net name. A heuristic, not electrical verification.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["role", "description", "bus_group"],
+        "properties": {
+          "role": { "type": "string" },
+          "description": { "type": "string" },
+          "bus_group": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["accounting", "diagnostic_counts", "total_nets", "total_pins"],
+      "properties": {
+        "accounting": {
+          "description": "connections == gpio + non_gpio + duplicate + ignored + rejected.",
+          "type": "object",
+          "required": [
+            "connections", "gpio", "non_gpio", "duplicate", "ignored", "rejected"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "connections": { "$ref": "#/$defs/count" },
+            "gpio": { "$ref": "#/$defs/count" },
+            "non_gpio": { "$ref": "#/$defs/count" },
+            "duplicate": { "$ref": "#/$defs/count" },
+            "ignored": { "$ref": "#/$defs/count" },
+            "rejected": { "$ref": "#/$defs/count" }
+          }
+        },
+        "diagnostic_counts": {
+          "type": "object",
+          "required": ["fatal", "error", "warning", "notice", "info"],
+          "additionalProperties": false,
+          "properties": {
+            "fatal": { "$ref": "#/$defs/count" },
+            "error": { "$ref": "#/$defs/count" },
+            "warning": { "$ref": "#/$defs/count" },
+            "notice": { "$ref": "#/$defs/count" },
+            "info": { "$ref": "#/$defs/count" }
+          }
+        },
+        "total_nets": { "$ref": "#/$defs/count" },
+        "total_pins": { "$ref": "#/$defs/count" },
+        "differential_pairs_count": { "$ref": "#/$defs/count" },
+        "special_pins_used": { "type": "array", "items": { "type": "string" } },
+        "special_functions_short": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "special_functions_long": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "validation_errors": {
+          "description": "Legacy summary (messages of ERROR diagnostics other than rejected pins). Use diagnostics instead.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "validation_warnings": {
+          "description": "Legacy summary (messages of WARNING diagnostics). Use diagnostics instead.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "dropped_pins": {
+          "description": "Legacy summary of rejected connections. Use connections (kind \"rejected\") and diagnostics instead.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pin", "net", "reason", "code"],
+            "properties": {
+              "pin": { "type": "string" },
+              "net": { "type": "string" },
+              "reason": { "type": "string" },
+              "code": { "$ref": "#/$defs/code" }
+            }
+          }
+        }
+      }
+    },
+    "generated": {
+      "type": "object",
+      "required": ["generator", "version", "timestamp"],
+      "properties": {
+        "generator": { "const": "PinmapGen" },
+        "version": { "type": "string", "minLength": 1 },
+        "timestamp": {
+          "description": "ISO 8601 UTC time of generation; the Unix epoch (or SOURCE_DATE_EPOCH) under --reproducible.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+        },
+        "features": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "generation": {
+      "description": "Identity of the run. Every file published by the same run carries the same id.",
+      "type": "object",
+      "required": ["id", "valid", "status", "options"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "valid": {
+          "description": "false only for artifacts written with --allow-errors into pinmapgen-invalid/. Such a pin map FAILED validation and must not be used.",
+          "type": "boolean"
+        },
+        "status": { "enum": ["ok", "ok-with-warnings", "invalid"] },
+        "options": {
+          "type": "object",
+          "required": [
+            "allow_errors", "allow_numeric_pins", "formats", "ignore_pins"
+          ],
+          "properties": {
+            "allow_errors": { "type": "boolean" },
+            "allow_numeric_pins": { "type": "boolean" },
+            "formats": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": ["json", "micropython", "arduino", "markdown", "mermaid"]
+              }
+            },
+            "ignore_pins": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "description": "The input the pin map was generated from. No directory names are recorded.",
+      "type": "object",
+      "required": ["connectivity_sha256", "format", "name", "sha256"],
+      "properties": {
+        "format": { "enum": ["csv", "eagle-sch"] },
+        "name": {
+          "description": "File name only.",
+          "type": "string",
+          "pattern": "^[^/\\\\]+$"
+        },
+        "sha256": {
+          "description": "SHA-256 of the input file's bytes.",
+          "$ref": "#/$defs/sha256"
+        },
+        "connectivity_sha256": {
+          "description": "SHA-256 of the canonical connectivity (the mcu name plus the sorted gpio and non_gpio connections). Independent of row order, column order, delimiter and quoting.",
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["name", "origin"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "origin": { "enum": ["builtin", "custom", "python"] },
+        "display_name": { "type": "string" },
+        "family": { "type": "string" },
+        "schema_version": { "type": "integer", "minimum": 1 },
+        "sha256": {
+          "description": "SHA-256 of the profile's TOML text with line endings normalised to LF.",
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "code": { "type": "string", "pattern": "^[FEWNI][0-9]{3}$" },
+    "connection": {
+      "type": "object",
+      "required": ["net", "raw_pin", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "net": { "type": "string" },
+        "raw_pin": {
+          "description": "The pin exactly as the source names it.",
+          "type": "string"
+        },
+        "pad": {
+          "description": "Physical pad/package pin from the source, when it has such a column. Never used to choose the GPIO.",
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["gpio", "non_gpio", "duplicate", "ignored", "rejected"]
+        },
+        "pin": {
+          "description": "Canonical MCU pin (kinds gpio and duplicate).",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "How raw_pin was matched to pin.",
+          "enum": ["exact", "alias", "pattern", "decorated", "numeric"]
+        },
+        "category": {
+          "description": "Kind of non-GPIO pin, e.g. supply, ground, usb (kind non_gpio).",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the connection was rejected (kind rejected).",
+          "enum": [
+            "unknown", "numeric", "numeric_unsupported", "ambiguous", "rejected",
+            "control_character"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "enum": ["gpio", "duplicate"] } }
+          },
+          "then": { "required": ["pin", "resolution"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "non_gpio" } } },
+          "then": { "required": ["category"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "rejected" } } },
+          "then": { "required": ["reason"] }
+        }
+      ]
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["code", "name", "severity", "stage", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/code" },
+        "name": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "severity": { "enum": ["FATAL", "ERROR", "WARNING", "NOTICE", "INFO"] },
+        "stage": {
+          "enum": [
+            "cli", "input", "profile", "normalize", "validate", "roles",
+            "naming", "preflight", "output"
+          ]
+        },
+        "message": { "type": "string", "minLength": 1 },
+        "hint": { "type": "string" },
+        "source_file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "mcu": { "type": "string" },
+        "mcu_ref": { "type": "string" },
+        "net": { "type": "string" },
+        "raw_pin": { "type": "string" },
+        "pin": { "type": "string" },
+        "output_format": { "type": "string" }
+      }
+    }
+  }
+}

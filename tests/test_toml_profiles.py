@@ -222,8 +222,15 @@ class TestRP2040TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("GP28"), "GP28")
 
     def test_bare_number(self):
-        self.assertEqual(self.profile.normalize_pin_name("0"), "GP0")
-        self.assertEqual(self.profile.normalize_pin_name("29"), "GP29")
+        # 0.6.0: only on explicit request (it may be a package pad).
+        with self.assertRaises(ValueError):
+            self.profile.normalize_pin_name("0")
+        self.assertEqual(
+            self.profile.normalize_pin_name("0", allow_numeric=True), "GP0"
+        )
+        self.assertEqual(
+            self.profile.normalize_pin_name("29", allow_numeric=True), "GP29"
+        )
 
     def test_io_format(self):
         self.assertEqual(self.profile.normalize_pin_name("IO5"), "GP5")
@@ -280,10 +287,11 @@ class TestSTM32G0TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("GPIOA0"), "PA0")
         self.assertEqual(self.profile.normalize_pin_name("GPIOB5"), "PB5")
 
-    def test_bare_port_pin(self):
-        """A0 → PA0 via the ([A-Z])(\\d+) pattern."""
-        self.assertEqual(self.profile.normalize_pin_name("A0"), "PA0")
-        self.assertEqual(self.profile.normalize_pin_name("B2"), "PB2")
+    def test_bare_port_pin_is_rejected(self):
+        """0.6.0: the ([A-Z])(\\d+) catch-all is gone - A0 is not PA0."""
+        for name in ("A0", "B2", "D13"):
+            with self.assertRaises(ValueError):
+                self.profile.normalize_pin_name(name)
 
     def test_aliases(self):
         self.assertEqual(self.profile.normalize_pin_name("SWDIO"), "PA13")
@@ -320,8 +328,16 @@ class TestESP32TOMLNormalization(unittest.TestCase):
         self.assertEqual(self.profile.normalize_pin_name("IO2"), "GPIO2")
 
     def test_bare_number(self):
-        self.assertEqual(self.profile.normalize_pin_name("0"), "GPIO0")
-        self.assertEqual(self.profile.normalize_pin_name("36"), "GPIO36")
+        # 0.6.0: only on explicit request (it may be a module pad).
+        with self.assertRaises(ValueError):
+            self.profile.normalize_pin_name("36")
+        self.assertEqual(
+            self.profile.normalize_pin_name("0", allow_numeric=True), "GPIO0"
+        )
+        self.assertEqual(
+            self.profile.normalize_pin_name("36", allow_numeric=True),
+            "GPIO36",
+        )
 
     def test_aliases(self):
         self.assertEqual(self.profile.normalize_pin_name("VP"), "GPIO36")
@@ -608,7 +624,11 @@ class TestNewProfiles(unittest.TestCase):
     def test_esp32s3_normalization(self):
         profile = self._load("esp32s3")
         self.assertEqual(profile.normalize_pin_name("IO21"), "GPIO21")
-        self.assertEqual(profile.normalize_pin_name("1"), "GPIO1")
+        with self.assertRaises(ValueError):
+            profile.normalize_pin_name("1")
+        self.assertEqual(
+            profile.normalize_pin_name("1", allow_numeric=True), "GPIO1"
+        )
 
     def test_esp32c3_pin_count(self):
         profile = self._load("esp32c3")
@@ -753,7 +773,13 @@ pins = {}
             toml_path.write_bytes(content)
             profile = TOMLProfile(toml_path)
             self.assertEqual(len(profile.pins), 4)
-            self.assertEqual(profile.normalize_pin_name("0"), "P0")
+            # The profile permits numeric names; the caller must still
+            # ask for that interpretation (0.6.0).
+            with self.assertRaises(ValueError):
+                profile.normalize_pin_name("0")
+            self.assertEqual(
+                profile.normalize_pin_name("0", allow_numeric=True), "P0"
+            )
             self.assertEqual(profile.normalize_pin_name("P3"), "P3")
         finally:
             shutil.rmtree(tmpdir)

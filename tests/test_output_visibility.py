@@ -31,7 +31,9 @@ class TestWarningPrinting(unittest.TestCase):
             result = profile.create_canonical_pinmap({"BOOT_BTN": ["GPIO0"]})
 
         output = stderr.getvalue()
-        self.assertIn("Warning: GPIO0 is a boot strapping pin", output)
+        self.assertIn(
+            "WARNING [W301] GPIO0 is a boot strapping pin", output
+        )
         self.assertIn(
             "GPIO0 is a boot strapping pin",
             result["metadata"]["validation_warnings"],
@@ -88,24 +90,45 @@ class TestFinalStatusLine(unittest.TestCase):
         self.assertIn("Pinmap files generated successfully", result.stdout)
         self.assertNotIn("review the messages above", result.stdout)
 
-    def test_issues_change_the_status_line(self):
-        """Errors, dropped pins, and warnings all appear in the summary."""
+    def test_errors_fail_the_run_and_say_so(self):
+        """0.6.0: errors stop the run (exit 3) and nothing is written."""
         csv_path = self._write_csv(
-            "A,GP5,RP2040,U1\n"   # conflicts with B -> validation error
+            "A,GP5,RP2040,U1\n"   # conflicts with B -> E301
             "B,GP5,RP2040,U1\n"
-            "C,GP99,RP2040,U1\n"  # out of range -> dropped pin
-            "SENSE,7,RP2040,U1\n"  # bare number -> interpretation warning
+            "C,GP99,RP2040,U1\n"  # not an RP2040 pin -> E201
+            "SENSE,7,RP2040,U1\n"  # bare number -> E202
         )
+        out_root = Path(self.temp_dir) / "out"
         result = self._run_cli(
             "--csv", csv_path, "--mcu", "rp2040", "--mcu-ref", "U1",
+            "--out-root", str(out_root),
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertNotIn("generated successfully", result.stdout)
+        self.assertNotIn("Pinmap files generated", result.stdout)
+        for code in ("[E301]", "[E201]", "[E202]"):
+            self.assertIn(code, result.stderr)
+        self.assertIn("Validation FAILED (3 error(s))", result.stderr)
+        self.assertIn("No output files were written", result.stderr)
+        self.assertIn(
+            "PINMAPGEN-STATUS: result=validation-failed exit=3 fatal=0 "
+            "errors=3 warnings=0 notices=0 outputs=unchanged",
+            result.stdout,
+        )
+        self.assertFalse((out_root / "pinmaps" / "pinmap.json").exists())
+
+    def test_warnings_change_the_status_line(self):
+        """A run with warnings succeeds but never prints bare success."""
+        csv_path = self._write_csv("BOOT_BTN,GPIO0,ESP32,U1\n")
+        result = self._run_cli(
+            "--csv", csv_path, "--mcu", "esp32", "--mcu-ref", "U1",
             "--out-root", self.temp_dir,
         )
-        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("generated successfully", result.stdout)
-        self.assertIn("1 validation error(s)", result.stdout)
-        self.assertIn("1 dropped pin(s)", result.stdout)
-        self.assertIn("1 warning(s)", result.stdout)
-        self.assertIn("review the messages above", result.stdout)
+        self.assertIn("warning(s) - review the messages above", result.stdout)
+        self.assertIn("result=ok-with-warnings exit=0", result.stdout)
+        self.assertIn("outputs=published", result.stdout)
 
 
 class TestLogFile(unittest.TestCase):
@@ -141,10 +164,15 @@ class TestLogFile(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
         log_text = self.log_path.read_text(encoding="utf-8")
-        self.assertIn("Warning: GPIO0 is a boot strapping pin", log_text)
+        self.assertIn(
+            "WARNING [W301] GPIO0 is a boot strapping pin", log_text
+        )
         self.assertIn("warning(s)", log_text)
+        self.assertIn("PINMAPGEN-STATUS: result=ok-with-warnings", log_text)
         # Console output is unchanged by the tee.
-        self.assertIn("Warning: GPIO0 is a boot strapping pin", result.stderr)
+        self.assertIn(
+            "WARNING [W301] GPIO0 is a boot strapping pin", result.stderr
+        )
 
     def test_log_captures_argument_errors(self):
         """Even argparse usage errors reach the log (exit before parse)."""

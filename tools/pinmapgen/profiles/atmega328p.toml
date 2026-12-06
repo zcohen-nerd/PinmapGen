@@ -18,9 +18,8 @@ allow_numeric    = false
 regex  = "GPIO([A-Z])(\\d+)"
 output = "P{0}{1}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
 # Arduino digital pin aliases → AVR port pins
 [normalization.aliases]
@@ -191,3 +190,28 @@ pins = { tx = "PD1", rx = "PD0" }
 name = "ADC"
 instance = 0
 pins = { ch0 = "PC0", ch1 = "PC1", ch2 = "PC2", ch3 = "PC3", ch4 = "PC4", ch5 = "PC5" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: ATmega328P datasheet pin descriptions; NOT fetched or cross-checked during 0.6.0 (the KiCad symbol is an 'extends' stub)
+
+[[non_gpio]]
+category = "supply"
+names = ["VCC", "AVCC"]
+patterns = ["VCC_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND", "AGND"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reference"
+names = ["AREF"]

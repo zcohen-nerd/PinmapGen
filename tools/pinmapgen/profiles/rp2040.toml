@@ -24,8 +24,9 @@ output = "GP{0}"
 
 # NOTE: USB D+/D- are dedicated pins on the RP2040 (QFN-56 pins 47/46),
 # not GPIO-muxed — so there are deliberately no USB aliases here. A pin
-# named USB_DP/USB_DM in a netlist is dropped with a warning rather than
-# silently mapped onto a GPIO. (GP24/GP25 are ordinary GPIOs on the chip;
+# named USB_DP/USB_DM in a netlist is accounted for as a non-GPIO pin (see
+# [[non_gpio]] below), never mapped onto a GPIO. (GP24/GP25 are ordinary
+# GPIOs on the chip;
 # the Raspberry Pi Pico *board* happens to wire GP24 to VBUS sense and
 # GP25 to the on-board LED.)
 [normalization.aliases]
@@ -116,3 +117,58 @@ pins     = { tx = "configurable", rx = "configurable" }
 name     = "ADC"
 instance = 0
 pins     = { ch0 = "GP26", ch1 = "GP27", ch2 = "GP28", ch3 = "GP29" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_RaspberryPi/RP2040
+
+[[non_gpio]]
+category = "supply"
+names = ["IOVDD", "DVDD", "USB_VDD", "ADC_AVDD", "VREG_VIN", "VREG_VOUT"]
+patterns = ["IOVDD_?\\d+", "DVDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "oscillator"
+names = ["XIN", "XOUT"]
+
+[[non_gpio]]
+category = "reset"
+names = ["RUN"]
+
+[[non_gpio]]
+category = "debug"
+# "SWD" is the SWDIO pin's name in Raspberry Pi's reference-design symbol
+# (taken from a design export, not re-fetched from a symbol library).
+names = ["SWCLK", "SWDIO", "SWD"]
+description = "Dedicated SWD pins (not GPIO-muxed on RP2040)"
+
+[[non_gpio]]
+category = "usb"
+names = ["USB_DP", "USB_DM"]
+description = "Dedicated USB pins (not GPIO-muxed on RP2040)"
+
+[[non_gpio]]
+category = "flash"
+names = ["QSPI_SS", "QSPI_SCLK", "QSPI_SD0", "QSPI_SD1", "QSPI_SD2", "QSPI_SD3"]
+description = "QSPI flash interface; not modelled as GPIO by this profile"
+
+[[non_gpio]]
+category = "other"
+names = ["TESTEN"]
+
+[[non_gpio]]
+category = "board_power"
+names = ["VBUS", "VSYS", "3V3", "3V3_EN", "3V3(OUT)", "3V3_OUT", "ADC_VREF"]
+description = "Power pins of the Raspberry Pi Pico module symbol (not verified against a symbol library)"

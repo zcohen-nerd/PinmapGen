@@ -24,9 +24,8 @@ output = "P{0}{1:02}"
 regex  = "P([A-Z])(\\d+)"
 output = "P{0}{1:02}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1:02}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
 # Arduino Zero aliases
 [normalization.aliases]
@@ -216,3 +215,28 @@ pins = { dp = "PA25", dm = "PA24" }
 name = "DAC"
 instance = 0
 pins = { out = "PA02" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_Microchip_SAMD/ATSAMD21G15A-A (parent of ATSAMD21G18A-A)
+
+[[non_gpio]]
+category = "supply"
+names = ["VDDANA", "VDDIN", "VDDIO", "VDDCORE"]
+patterns = ["VDDIO_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND", "GNDANA"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reset"
+names = ["RESET", "RESETN"]

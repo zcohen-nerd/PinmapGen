@@ -189,3 +189,43 @@ pins = { tx = "configurable", rx = "configurable" }
 name = "USB"
 instance = 0
 pins = { dp = "dedicated", dm = "dedicated" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_Nordic/nRF52840
+
+[[non_gpio]]
+category = "supply"
+names = ["VDD", "VDDH", "VBUS", "DCC", "DCCH", "DEC1", "DEC2", "DEC3", "DEC4", "DEC5", "DEC6", "DECUSB"]
+patterns = ["VDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["VSS", "VSS_PA", "GND"]
+patterns = ["VSS_?\\d+", "GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "rf"
+names = ["ANT"]
+
+[[non_gpio]]
+category = "oscillator"
+names = ["XC1", "XC2"]
+description = "32 MHz crystal"
+
+[[non_gpio]]
+category = "debug"
+names = ["SWDCLK", "SWDIO"]
+description = "Dedicated SWD pins"
+
+[[non_gpio]]
+category = "usb"
+names = ["D+", "D-"]
+description = "Dedicated USB pins"

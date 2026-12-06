@@ -18,9 +18,8 @@ allow_numeric    = false
 regex  = "GPIO([A-Z])(\\d+)"
 output = "P{0}{1}"
 
-[[normalization.patterns]]
-regex  = "([A-Z])(\\d+)"
-output = "P{0}{1}"
+# (0.6.0) The former catch-all pattern "([A-Z])(\d+)" -> P{0}{1} was removed:
+# it turned board labels such as D2 or A6 into plausible but wrong port pins.
 
 [normalization.aliases]
 SWDIO   = "PA13"
@@ -248,3 +247,28 @@ pins     = { ch0 = "PA4", ch1 = "PA5" }
 name     = "ADC"
 instance = 1
 pins     = { ch0 = "PA0", ch1 = "PA1", ch2 = "PA2", ch3 = "PA3", ch4 = "PA4", ch5 = "PA5", ch6 = "PA6", ch7 = "PA7" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: STM32G071x8/xB datasheet pin table, from the maintainers' reading; NOT fetched or cross-checked during 0.6.0 (the KiCad symbol could not be retrieved)
+
+[[non_gpio]]
+category = "supply"
+names = ["VDD", "VDDA", "VBAT", "VDD/VDDA"]
+patterns = ["VDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["VSS", "VSSA", "VSS/VSSA", "GND"]
+patterns = ["VSS_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "reference"
+names = ["VREF+"]

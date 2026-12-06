@@ -5,7 +5,7 @@
 schema_version = 1
 name           = "rp2350"
 display_name = "RP2350"
-description  = "Raspberry Pi RP2350 dual-core Cortex-M33 / RISC-V (QFN-60)"
+description  = "Raspberry Pi RP2350 (covers RP2350A QFN-60 and RP2350B QFN-80; no package-specific checks)"
 family       = "rp2"
 
 # ── Normalization ──────────────────────────────────────────────────────────
@@ -22,15 +22,19 @@ output = "GP{0}"
 regex  = "IO(\\d+)"
 output = "GP{0}"
 
-[normalization.aliases]
-ADC0 = "GP40"
-ADC1 = "GP41"
-ADC2 = "GP42"
-ADC3 = "GP43"
-ADC4 = "GP44"
-ADC5 = "GP45"
-ADC6 = "GP46"
-ADC7 = "GP47"
+# The ADCn channel names mean different pins on the two packages
+# (RP2350A: ADC0-3 = GPIO26-29; RP2350B: ADC0-7 = GPIO40-47), so they are
+# refused as pin names instead of being mapped to one package's pins.
+# A symbol pin such as "GPIO26/ADC0" still resolves through its GPIO part.
+[normalization.rejected]
+ADC0 = "ADC channel names are package-specific on RP2350 (RP2350A: GPIO26-29, RP2350B: GPIO40-47); name the GPIO instead"
+ADC1 = "ADC channel names are package-specific on RP2350 (RP2350A: GPIO26-29, RP2350B: GPIO40-47); name the GPIO instead"
+ADC2 = "ADC channel names are package-specific on RP2350 (RP2350A: GPIO26-29, RP2350B: GPIO40-47); name the GPIO instead"
+ADC3 = "ADC channel names are package-specific on RP2350 (RP2350A: GPIO26-29, RP2350B: GPIO40-47); name the GPIO instead"
+ADC4 = "ADC channel names are package-specific on RP2350 (RP2350B only: GPIO40-47); name the GPIO instead"
+ADC5 = "ADC channel names are package-specific on RP2350 (RP2350B only: GPIO40-47); name the GPIO instead"
+ADC6 = "ADC channel names are package-specific on RP2350 (RP2350B only: GPIO40-47); name the GPIO instead"
+ADC7 = "ADC channel names are package-specific on RP2350 (RP2350B only: GPIO40-47); name the GPIO instead"
 
 # ── Pin definitions ───────────────────────────────────────────────────────
 
@@ -54,53 +58,66 @@ capabilities = [
     "uart_tx", "uart_rx",
 ]
 
-# ADC pins (GP40-GP47 on RP2350)
+# ADC-capable pins. This one profile serves both packages, so both ADC pin
+# sets carry the capability: GP26-GP29 (RP2350A) and GP40-GP47 (RP2350B).
+# The profile cannot tell which package is fitted and does not check it;
+# the split into per-package profiles is planned for 0.7.0.
+[[pins.groups]]
+names        = ["GP26", "GP27", "GP28", "GP29"]
+capabilities = [
+    "gpio", "pwm", "adc",
+    "i2c_sda", "i2c_scl",
+    "spi_mosi", "spi_miso", "spi_sck", "spi_cs",
+    "uart_tx", "uart_rx",
+]
+
+# GP40-GP47: ADC channels 0-7 on RP2350B (QFN-80)
 [[pins.individual]]
 name = "GP40"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 0"
+special_function = "ADC Channel 0 (RP2350B)"
 special_function_short = "ADC0"
 
 [[pins.individual]]
 name = "GP41"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 1"
+special_function = "ADC Channel 1 (RP2350B)"
 special_function_short = "ADC1"
 
 [[pins.individual]]
 name = "GP42"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 2"
+special_function = "ADC Channel 2 (RP2350B)"
 special_function_short = "ADC2"
 
 [[pins.individual]]
 name = "GP43"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 3"
+special_function = "ADC Channel 3 (RP2350B)"
 special_function_short = "ADC3"
 
 [[pins.individual]]
 name = "GP44"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 4"
+special_function = "ADC Channel 4 (RP2350B)"
 special_function_short = "ADC4"
 
 [[pins.individual]]
 name = "GP45"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 5"
+special_function = "ADC Channel 5 (RP2350B)"
 special_function_short = "ADC5"
 
 [[pins.individual]]
 name = "GP46"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 6"
+special_function = "ADC Channel 6 (RP2350B)"
 special_function_short = "ADC6"
 
 [[pins.individual]]
 name = "GP47"
 add_capabilities = ["adc"]
-special_function = "ADC Channel 7"
+special_function = "ADC Channel 7 (RP2350B)"
 special_function_short = "ADC7"
 
 # USB pins on RP2350 (dedicated, not GPIO-muxed)
@@ -142,3 +159,52 @@ pins = { tx = "configurable", rx = "configurable" }
 name = "ADC"
 instance = 0
 pins = { ch0 = "GP40", ch1 = "GP41", ch2 = "GP42", ch3 = "GP43", ch4 = "GP44", ch5 = "GP45", ch6 = "GP46", ch7 = "GP47" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_RaspberryPi/RP2350A and RP2350B
+
+[[non_gpio]]
+category = "supply"
+names = ["IOVDD", "DVDD", "USB_OTP_VDD", "ADC_AVDD", "QSPI_IOVDD", "VREG_VIN", "VREG_AVDD", "VREG_LX", "VREG_FB"]
+patterns = ["IOVDD_?\\d+", "DVDD_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND", "VREG_PGND"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "oscillator"
+names = ["XIN", "XOUT"]
+
+[[non_gpio]]
+category = "reset"
+names = ["RUN"]
+
+[[non_gpio]]
+category = "debug"
+# "SWD" is the SWDIO pin's name in Raspberry Pi's reference-design symbol
+# (taken from a design export, not re-fetched from a symbol library).
+names = ["SWCLK", "SWDIO", "SWD"]
+
+[[non_gpio]]
+category = "usb"
+names = ["USB_DP", "USB_DM"]
+
+[[non_gpio]]
+category = "flash"
+names = ["QSPI_SS", "QSPI_SCLK", "QSPI_SD0", "QSPI_SD1", "QSPI_SD2", "QSPI_SD3"]
+description = "QSPI flash interface; not modelled as GPIO by this profile"
+
+[[non_gpio]]
+category = "board_power"
+names = ["VBUS", "VSYS", "3V3", "3V3_EN", "3V3(OUT)", "3V3_OUT", "ADC_VREF"]
+description = "Power pins of the Raspberry Pi Pico 2 module symbol (not verified against a symbol library)"

@@ -22,10 +22,15 @@ from tools.pinmapgen.mcu_profiles import PinCapability
 from tools.pinmapgen.profile_registry import registry
 
 
-class TestBareNumberInterpretationWarning(unittest.TestCase):
-    """P0.1: interpreting '2' as GP2 must be announced, once per run."""
+class TestBareNumberInterpretation(unittest.TestCase):
+    """0.6.0: a bare number is an error unless explicitly allowed.
 
-    def test_bare_numbers_warn_and_still_normalize(self):
+    (Before 0.6.0 '2' was silently read as GP2 with a warning; a bare
+    number is far more often a package pad number, which is a different
+    pin.)
+    """
+
+    def test_bare_numbers_are_rejected_by_default(self):
         profile = registry.get_profile("rp2040")
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -33,18 +38,36 @@ class TestBareNumberInterpretationWarning(unittest.TestCase):
                 {"LED": ["2"], "BUTTON": ["5"]}
             )
 
-        # Interpretation is unchanged: bare numbers become GP names.
+        self.assertEqual(result["pins"], {})
+        dropped = {
+            (d["net"], d["pin"], d["code"])
+            for d in result["metadata"]["dropped_pins"]
+        }
+        self.assertEqual(
+            dropped, {("LED", "2", "E202"), ("BUTTON", "5", "E202")}
+        )
+        self.assertIn("ERROR [E202]", stderr.getvalue())
+        self.assertIn("--allow-numeric-pins", stderr.getvalue())
+
+    def test_bare_numbers_map_only_with_opt_in_and_are_recorded(self):
+        profile = registry.get_profile("rp2040")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = profile.create_canonical_pinmap(
+                {"LED": ["2"], "BUTTON": ["5"]}, allow_numeric_pins=True,
+            )
+
         self.assertEqual(result["pins"]["LED"], ["GP2"])
         self.assertEqual(result["pins"]["BUTTON"], ["GP5"])
-
-        # One summary warning names the assumption and shows examples.
-        warnings = result["metadata"]["validation_warnings"]
-        numeric_warnings = [w for w in warnings if "bare numbers" in w]
-        self.assertEqual(len(numeric_warnings), 1)
-        self.assertIn("2 pin(s)", numeric_warnings[0])
-        self.assertIn("'2' -> GP2", numeric_warnings[0])
-        self.assertIn("pad numbers", numeric_warnings[0])
-        self.assertIn("bare numbers", stderr.getvalue())
+        notices = [
+            d for d in result["diagnostics"] if d["code"] == "N201"
+        ]
+        self.assertEqual(len(notices), 2)
+        self.assertEqual(
+            {(d["raw_pin"], d["pin"]) for d in notices},
+            {("2", "GP2"), ("5", "GP5")},
+        )
+        self.assertEqual(result["metadata"]["dropped_pins"], [])
 
     def test_named_pins_do_not_warn(self):
         profile = registry.get_profile("rp2040")
@@ -88,8 +111,16 @@ class TestRP2040USBPinData(unittest.TestCase):
         self.assertEqual(result["pins"].get("LED"), ["GP5"])
         self.assertNotIn("USB_DP", result["pins"])
         self.assertNotIn("USB_DM", result["pins"])
-        dropped = {d["pin"] for d in result["metadata"]["dropped_pins"]}
-        self.assertEqual(dropped, {"USB_DP", "USB_DM"})
+        # 0.6.0: the dedicated USB pins are recognised and accounted for
+        # as non-GPIO connections instead of being reported as unknown.
+        non_gpio = {
+            (c["raw_pin"], c["category"])
+            for c in result["connections"] if c["kind"] == "non_gpio"
+        }
+        self.assertEqual(non_gpio, {("USB_DP", "usb"), ("USB_DM", "usb")})
+        self.assertEqual(result["metadata"]["dropped_pins"], [])
+        mapped = {pin for pins in result["pins"].values() for pin in pins}
+        self.assertFalse(mapped & {"GP24", "GP25"})
 
     def test_gp24_gp25_have_full_mux(self):
         """As plain chip GPIOs, GP24/GP25 keep the full capability set."""

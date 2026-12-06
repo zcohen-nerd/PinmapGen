@@ -121,3 +121,41 @@ pins = { tx = "configurable", rx = "configurable" }
 name = "USB"
 instance = 0
 pins = { dp = "GPIO19", dm = "GPIO18" }
+
+# ── Non-GPIO symbol pins (added in 0.6.0) ──────────────────────────────────
+# Pins of the MCU's schematic symbol that are not firmware-controlled GPIOs.
+# A connection to one of these is accounted for (kind "non_gpio" in
+# pinmap.json) instead of being reported as an unknown pin. Only dedicated
+# pins belong here; a multifunction pin that can be a GPIO must not be listed.
+# Source: KiCad symbol library, kicad-symbols master, fetched 2026-12-05: MCU_Espressif/ESP32-C3 and RF_Module/ESP32-C3-WROOM-02
+
+[[non_gpio]]
+category = "supply"
+names = ["3V3", "VDDA", "VDD3P3", "VDD3P3_RTC", "VDD3P3_CPU", "VDD_SPI"]
+patterns = ["VDDA_?\\d+"]
+
+[[non_gpio]]
+category = "ground"
+names = ["GND"]
+patterns = ["GND_?\\d+"]
+
+[[non_gpio]]
+category = "exposed_pad"
+names = ["EP", "EPAD", "PAD", "GND_PAD", "GNDPAD", "THERMAL", "THERMAL_PAD", "EXP"]
+
+[[non_gpio]]
+category = "no_connect"
+names = ["NC", "N/C", "N.C.", "DNC"]
+patterns = ["NC_?\\d+"]
+
+[[non_gpio]]
+category = "reset"
+names = ["EN", "CHIP_EN"]
+
+[[non_gpio]]
+category = "rf"
+names = ["LNA_IN"]
+
+[[non_gpio]]
+category = "oscillator"
+names = ["XTAL_P", "XTAL_N"]

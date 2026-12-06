@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 # never disagree with ``pyproject.toml``. ``_FALLBACK_VERSION`` is used only for
 # a plain source checkout that was never ``pip install``-ed; the release
 # workflow fails if it drifts from ``pyproject.toml``.
-_FALLBACK_VERSION = "0.5.2"
+_FALLBACK_VERSION = "0.6.0"
 
 
 def _resolve_version() -> str:
@@ -24,6 +24,24 @@ def _resolve_version() -> str:
 
 
 __version__ = _resolve_version()
+
+# One generation = one timestamp. The CLI pins the build time for the
+# duration of a run so every artifact (and the generation id) is stamped
+# identically even when the clock ticks over mid-run.
+_pinned_datetime: datetime | None = None
+
+
+def pin_build_datetime() -> datetime:
+    """Fix the build timestamp until :func:`unpin_build_datetime`."""
+    global _pinned_datetime  # noqa: PLW0603
+    _pinned_datetime = None
+    _pinned_datetime = get_build_datetime()
+    return _pinned_datetime
+
+
+def unpin_build_datetime() -> None:
+    global _pinned_datetime  # noqa: PLW0603
+    _pinned_datetime = None
 
 
 def get_build_datetime() -> datetime:
@@ -38,6 +56,8 @@ def get_build_datetime() -> datetime:
     run - the variable is a build-metadata convention, not user input we
     control.
     """
+    if _pinned_datetime is not None:
+        return _pinned_datetime
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     if epoch is not None:
         try:

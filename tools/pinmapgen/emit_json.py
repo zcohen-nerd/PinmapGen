@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, get_build_datetime
+from .naming import identifier_map
+from .provenance import JSON_SCHEMA_VERSION
 from .roles import analyze_roles
 
 
@@ -80,12 +82,23 @@ def emit_json(canonical_dict: dict[str, Any], output_path: Path | str) -> None:
         # differential_pairs stays exactly as the canonical detector
         # produced it - one source of truth, one schema.
 
+        # The constant each net gets in the firmware outputs: a string for
+        # a single-pin net, a list (one indexed constant per pin, in the
+        # order of the net's pin list) for a multi-pin net.
+        output_data["identifiers"] = identifier_map(canonical_dict["pins"])[0]
+
+    # Contract version of this document (see docs/pinmap.schema.json).
+    output_data.setdefault("schema_version", JSON_SCHEMA_VERSION)
+
     # Add generation metadata
     output_data["generated"] = {
         "timestamp": get_build_datetime().isoformat(),
         "generator": "PinmapGen",
         "version": __version__,
-        "features": ["role_inference", "bus_groups", "differential_pairs"],
+        "features": [
+            "role_inference", "bus_groups", "differential_pairs",
+            "connections", "diagnostics", "identifiers", "provenance",
+        ],
     }
 
     # Write JSON file with pretty formatting and stable key ordering

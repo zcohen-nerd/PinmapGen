@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pinmapgen"
-version = "0.5.2"
+version = "0.6.0"
 description = "Toolchain that bridges Fusion Electronics exports to firmware projects"
 authors = [{name = "Zachary Cohen"}]
 # Custom non-OSI license (free non-commercial / paid commercial) — see
@@ -28,7 +28,10 @@ classifiers = [
 [project.optional-dependencies]
 # The runtime is stdlib-only; these are contributor conveniences.
 # The test suite runs with plain unittest and needs none of them.
-dev = ["pytest", "ruff"]
+# jsonschema is used by the tests, when installed, to validate
+# pinmap.json against docs/pinmap.schema.json with a second,
+# independent validator.
+dev = ["pytest", "ruff", "jsonschema"]
 
 [project.scripts]
 pinmapgen = "tools.pinmapgen.cli:main"

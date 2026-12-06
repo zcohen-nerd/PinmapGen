@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tools.pinmapgen.emit_arduino import (
     _arduino_pin_literal,
+    arduino_pin_value,
     generate_arduino_with_roles,
 )
 from tools.pinmapgen.emit_json import validate_canonical_dict
@@ -67,11 +68,21 @@ class TestIssue46ArduinoPinLiteral(unittest.TestCase):
     def test_stm32_pc14(self):
         self.assertEqual(_arduino_pin_literal("PC14", "stm32g0"), "PC14")
 
-    def test_empty(self):
-        self.assertEqual(_arduino_pin_literal(""), "0")
+    def test_empty_has_no_value(self):
+        # 0.6.0: no guessed value. "0" is a real pin on every board.
+        self.assertIsNone(arduino_pin_value(""))
 
-    def test_unknown_format(self):
-        self.assertEqual(_arduino_pin_literal("XYZ"), "0")
+    def test_unknown_format_has_no_value(self):
+        self.assertIsNone(arduino_pin_value("XYZ"))
+        # Digits inside an unrecognised name are not a pin number either.
+        self.assertIsNone(arduino_pin_value("XYZ7"))
+
+    def test_unknown_format_stops_the_build(self):
+        header = generate_arduino_with_roles(
+            _canonical("rp2040", {"ODD": ["XYZ7"]})
+        )
+        self.assertIn('#error "PinmapGen: ODD (XYZ7)', header)
+        self.assertNotIn("#define ODD", header)
 
     def test_stm32_in_full_header(self):
         """STM32 canonical dict should produce PA10 style defines."""

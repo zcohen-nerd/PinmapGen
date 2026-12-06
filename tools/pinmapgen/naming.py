@@ -38,6 +38,34 @@ RESERVED_IDENTIFIERS = frozenset(
 # Suffix applied when a net's natural identifier is reserved.
 _RESERVED_SUFFIX = "_PIN"
 
+# Characters that could end or escape a comment, docstring or block comment
+# in a generated file: line terminators and other control characters, quote
+# characters, the backslash (line splice / escape), "*" (so "*/" cannot
+# occur) and angle brackets (raw HTML in Markdown).
+_COMMENT_UNSAFE = re.compile(
+    "[\x00-\x1f\x7f-\x9f\u2028\u2029\"'`\\\\*<>]"
+)
+
+
+def has_control_character(text: str) -> bool:
+    """True when ``text`` contains a line break or other control character."""
+    return any(
+        ch < " " or "\x7f" <= ch <= "\x9f" or ch in "\u2028\u2029"
+        for ch in text
+    )
+
+
+def comment_text(text: object) -> str:
+    """``text`` made safe to show inside a comment of a generated file.
+
+    Names from the schematic, the input file name and the MCU reference are
+    data: wherever one is echoed into generated code or documentation as
+    free text it goes through here, so it can never terminate the comment
+    it sits in. Unsafe characters become ``_``; ``pinmap.json`` always
+    holds the exact text.
+    """
+    return _COMMENT_UNSAFE.sub("_", str(text))
+
 
 def sanitize_net_name(
     net_name: str, seen_names: dict[str, int] | None = None
@@ -172,3 +200,75 @@ def build_name_map(
                 )
 
     return mapping, notes
+
+
+# ---------------------------------------------------------------------------
+# Multi-pin nets
+# ---------------------------------------------------------------------------
+#
+# A net wired to several MCU pins has no single pin value. The firmware
+# outputs therefore never define one constant for it (whichever pin was
+# picked would be an arbitrary choice); they define one *indexed* constant
+# per pin instead - ``NET_1``, ``NET_2``, ... in natural pin order - so every
+# pin is preserved and the result does not depend on input row order.
+
+
+def split_multi_pin(
+    pins: dict[str, list[str]],
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Split canonical pins into single-pin nets and multi-pin nets."""
+    single: dict[str, list[str]] = {}
+    multi: dict[str, list[str]] = {}
+    for net, pin_list in pins.items():
+        if isinstance(pin_list, list) and len(pin_list) > 1:
+            multi[net] = list(pin_list)
+        else:
+            single[net] = pin_list
+    return single, multi
+
+
+# Separator inside the lookup key of an indexed constant. It sanitizes to
+# "_" (so the constant reads NET_1) but keeps the key distinct from a real
+# net that happens to be called "NET_1".
+_INDEX_SEP = ""
+
+
+def indexed_names(net: str, count: int) -> list[str]:
+    """Lookup keys of a multi-pin net's indexed constants (not net names)."""
+    return [f"{net}{_INDEX_SEP}{i}" for i in range(1, count + 1)]
+
+
+def identifier_names(pins: dict[str, list[str]]) -> list[str]:
+    """Every name that becomes a constant: single nets + indexed names.
+
+    All emitters and the CLI feed this exact list to
+    :func:`build_name_map`, so collisions between a real net called
+    ``EN_1`` and the first pin of a multi-pin net ``EN`` are resolved once
+    and identically everywhere.
+    """
+    single, multi = split_multi_pin(pins)
+    names = list(single)
+    for net, pin_list in multi.items():
+        names.extend(indexed_names(net, len(pin_list)))
+    return names
+
+
+def identifier_map(
+    pins: dict[str, list[str]],
+) -> tuple[dict[str, str | list[str]], list[str]]:
+    """Map each net to its constant name (or list of indexed names).
+
+    Returns ``(identifiers, notes)``; ``notes`` are the rename notes from
+    :func:`build_name_map`.
+    """
+    single, multi = split_multi_pin(pins)
+    lookup, notes = build_name_map(identifier_names(pins))
+    notes = [note.replace(_INDEX_SEP, " pin #") for note in notes]
+    identifiers: dict[str, str | list[str]] = {
+        net: lookup[net] for net in single
+    }
+    for net, pin_list in multi.items():
+        identifiers[net] = [
+            lookup[name] for name in indexed_names(net, len(pin_list))
+        ]
+    return identifiers, notes

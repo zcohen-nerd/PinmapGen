@@ -146,9 +146,26 @@ class TestNotFoundMessages(unittest.TestCase):
         self.assertIn("SW1", message)
         self.assertIn("U1", message)
 
-    def test_encoding_error_names_the_fix(self):
+    def test_utf16_with_bom_is_read(self):
+        """0.6.0: Excel's 'Unicode Text' export (UTF-16 + BOM) is accepted."""
         path = Path(self.temp_dir) / "netlist.csv"
         path.write_bytes("Net,Pin,RefDes\nLED,GP5,U1\n".encode("utf-16"))
+        rows = parse_csv(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["Net"], "LED")
+        self.assertEqual(rows[0]["Pin"], "GP5")
+
+    def test_encoding_error_names_the_fix(self):
+        """Without a byte-order mark the encoding is never guessed."""
+        path = Path(self.temp_dir) / "netlist.csv"
+        path.write_bytes("Net,Pin,RefDes\nLED,GP5,U1\n".encode("utf-16-le"))
+        with self.assertRaises(ValueError) as ctx:
+            parse_csv(path)
+        self.assertIn("UTF-8", str(ctx.exception))
+
+    def test_latin1_bytes_are_refused_not_guessed(self):
+        path = Path(self.temp_dir) / "netlist.csv"
+        path.write_bytes(b"Net,Pin,RefDes\nLED\xb5,GP5,U1\n")
         with self.assertRaises(ValueError) as ctx:
             parse_csv(path)
         self.assertIn("UTF-8", str(ctx.exception))

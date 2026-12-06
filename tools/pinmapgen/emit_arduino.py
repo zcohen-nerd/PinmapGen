@@ -9,8 +9,17 @@ from pathlib import Path
 from typing import Any
 
 from . import get_build_timestamp
-from .naming import build_name_map
+from .connections import natural_key
+from .diagnostics import DiagnosticCollector
+from .naming import (
+    build_name_map,
+    comment_text,
+    identifier_names,
+    indexed_names,
+    split_multi_pin,
+)
 from .naming import sanitize_net_name as _sanitize_net_name
+from .provenance import INVALID_NOTICE, banner_lines, is_invalid
 from .roles import PinRole, analyze_roles, pairs_from_canonical
 
 
@@ -39,9 +48,10 @@ def emit_arduino_header(
         f.write(code)
 
 
-# Sentinel emitted when a pin has no Arduino pin number on the reference
-# board for its MCU (e.g. AVR crystal pins). 255 compiles everywhere and is
-# obviously not a usable pin; the #define comment flags it.
+# Legacy sentinel returned by _arduino_pin_literal() for a pin that has no
+# Arduino pin number. It is never written into a header any more: such a
+# pin is reported as an E401 diagnostic before generation, and a header
+# rendered anyway carries an #error line instead of a usable-looking value.
 _NO_ARDUINO_PIN = "255"
 
 # Arduino Uno mapping (mirrors the D0-D13/A0-A5 aliases in atmega328p.toml).
@@ -110,6 +120,71 @@ def _mcu_family(mcu: str) -> str:
     return "unknown"
 
 
+def arduino_pin_value(pin_name: str, mcu: str = "") -> str | None:
+    """Arduino pin value for an MCU pin, or ``None`` if there is none.
+
+    ``None`` means the mapping cannot be represented: the reference board
+    table has no entry for the pin, or the pin name follows no convention
+    this emitter knows. Nothing is guessed from the digits in a name.
+    """
+    token = pin_name.strip().upper()
+    if not token:
+        return None
+    family = _mcu_family(mcu)
+    if family in ("avr", "sam"):
+        return _BOARD_PIN_MAPS.get(mcu.lower(), {}).get(token)
+    rp_match = re.fullmatch(r"GP(\d+)", token)
+    if rp_match:
+        return rp_match.group(1)
+    gpio_match = re.fullmatch(r"GPIO(\d+)", token)
+    if gpio_match:
+        return gpio_match.group(1)
+    nrf_match = re.fullmatch(r"P(\d+)_(\d+)", token)
+    if nrf_match:
+        return str(int(nrf_match.group(1)) * 32 + int(nrf_match.group(2)))
+    if re.fullmatch(r"P([A-Z])(\d+)", token):
+        return token  # STM32duino defines PA10 etc. as pin numbers
+    return None
+
+
+def preflight_arduino(
+    canonical_dict: dict[str, Any], collector: DiagnosticCollector,
+) -> None:
+    """Report mappings the Arduino header cannot represent (before writing)."""
+    mcu = canonical_dict.get("mcu", "")
+    for net, pin_list in canonical_dict.get("pins", {}).items():
+        for pin in pin_list:
+            if arduino_pin_value(pin, mcu) is None:
+                collector.add(
+                    "E401",
+                    f"Net '{net}' is on {pin}, which has no Arduino pin "
+                    f"number for {mcu.upper() or 'this MCU'}"
+                    + (
+                        " (the profile has no board pin table)"
+                        if _mcu_family(mcu) in ("avr", "sam")
+                        and mcu.lower() not in _BOARD_PIN_MAPS
+                        else ""
+                    )
+                    + ". The Arduino header cannot represent it.",
+                    stage="preflight", net=net, pin=pin,
+                    output_format="arduino",
+                    hint="Move the signal to a pin the board exposes, or "
+                         "skip the Arduino header with --no-arduino.",
+                )
+    if _mcu_family(mcu) == "nrf" and canonical_dict.get("pins"):
+        collector.add(
+            "W401",
+            "Arduino pin values for nRF52840 are raw Nordic pin numbers "
+            "(P0.13 = 13, P1.02 = 34). Cores that use board variant "
+            "tables, including the Adafruit nRF52 core, number pins "
+            "differently, so these constants address different pins "
+            "there.",
+            stage="preflight", output_format="arduino",
+            hint="Translate through your board's variant, or skip the "
+                 "Arduino header with --no-arduino.",
+        )
+
+
 def _arduino_pin_literal(pin_name: str, mcu: str = "") -> str:
     """Return the Arduino-compatible pin literal for a given MCU pin name.
 
@@ -126,47 +201,8 @@ def _arduino_pin_literal(pin_name: str, mcu: str = "") -> str:
     Returns:
         Pin literal suitable for an Arduino ``#define`` value.
     """
-    token = pin_name.strip().upper()
-    if not token:
-        return "0"
-
-    family = _mcu_family(mcu)
-
-    # AVR / SAMD: look up the reference-board mapping.
-    if family in ("avr", "sam"):
-        board_map = _BOARD_PIN_MAPS.get(mcu.lower(), {})
-        return board_map.get(token, _NO_ARDUINO_PIN)
-
-    # RP2040: GP<n> → bare number
-    rp_match = re.fullmatch(r"GP(\d+)", token)
-    if rp_match:
-        return rp_match.group(1)
-
-    # ESP32: GPIO<n> → bare number
-    gpio_match = re.fullmatch(r"GPIO(\d+)", token)
-    if gpio_match:
-        return gpio_match.group(1)
-
-    # nRF52840: P<port>_<pin> → flat number (port * 32 + pin)
-    nrf_match = re.fullmatch(r"P(\d+)_(\d+)", token)
-    if nrf_match:
-        port = int(nrf_match.group(1))
-        pin = int(nrf_match.group(2))
-        return str(port * 32 + pin)
-
-    # STM32: P<port><n> stays as-is — STM32duino cores define PA10 etc.
-    # as Arduino pin numbers (PA_10 is the low-level PinName enum, which
-    # is the wrong type for pinMode/digitalWrite).
-    stm_match = re.fullmatch(r"P([A-Z])(\d+)", token)
-    if stm_match:
-        return token
-
-    # Fallback: extract first number
-    num_match = re.search(r"\d+", token)
-    if num_match:
-        return num_match.group()
-
-    return "0"
+    value = arduino_pin_value(pin_name, mcu)
+    return value if value is not None else _NO_ARDUINO_PIN
 
 
 def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
@@ -198,16 +234,25 @@ def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
             "/*",
             f" * Auto-generated Arduino pinmap for {mcu}",
             f" * Generated: {timestamp}",
-            " * Generator: PinmapGen",
+            *(f" * {line}" for line in banner_lines(canonical_dict)),
             " *",
             " * This file contains pin definitions, helper structures, and macros",
             " * for easy hardware access in Arduino/PlatformIO projects.",
             " */",
             "",
-            "#include <Arduino.h>",
-            "",
         ]
     )
+    if is_invalid(canonical_dict):
+        lines.extend([f'#error "PinmapGen: {INVALID_NOTICE}"', ""])
+    lines.extend(["#include <Arduino.h>", ""])
+
+    # Nets wired to several MCU pins get one indexed constant per pin (see
+    # naming.split_multi_pin); everything below works on single-pin nets.
+    all_pins_map = canonical_dict.get("pins", {})
+    single_pins, multi_pin_nets = split_multi_pin(all_pins_map)
+    name_lookup_all = build_name_map(identifier_names(all_pins_map))[0]
+    if multi_pin_nets:
+        canonical_dict = {**canonical_dict, "pins": single_pins}
 
     # Analyze roles if pins are available
     if "pins" in canonical_dict:
@@ -252,16 +297,7 @@ def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
         # output format emits the same constant for the same net, and a
         # net named MOSI/SCK/A0/... can never #define over the Arduino
         # core's own symbols inside <SPI.h>/<Wire.h>.
-        all_nets = [p.net_name for pins in bus_groups.values() for p in pins]
-        name_lookup: dict[str, str] = build_name_map(all_nets)[0]
-
-        # Nets connected to more than one pin: the #define uses the first
-        # pin, so the remaining pins are called out in the comment.
-        multi_pin_nets = {
-            net: pin_list
-            for net, pin_list in canonical_dict["pins"].items()
-            if isinstance(pin_list, list) and len(pin_list) > 1
-        }
+        name_lookup: dict[str, str] = name_lookup_all
 
         # Group constants by bus/function
         mcu_name = canonical_dict.get("mcu", "")
@@ -269,25 +305,47 @@ def generate_arduino_with_roles(canonical_dict: dict[str, Any]) -> str:
             if pins:
                 lines.append(f"// {group_name} Pins")
                 for pin_info in pins:
-                    pin_val = _arduino_pin_literal(pin_info.pin_name, mcu_name)
+                    pin_val = arduino_pin_value(pin_info.pin_name, mcu_name)
                     const_name = name_lookup[pin_info.net_name]
+                    if pin_val is None:
+                        # Never a usable-looking value for a pin that has
+                        # no Arduino number: stop the build instead.
+                        lines.append(
+                            f'#error "PinmapGen: {const_name} '
+                            f"({pin_info.pin_name}) has no Arduino pin "
+                            'number for this MCU"'
+                        )
+                        continue
                     comment = f"  // {pin_info.description}"
-                    if pin_val == _NO_ARDUINO_PIN:
-                        comment += (
-                            f" [{pin_info.pin_name}: no Arduino pin mapping"
-                            " - replace manually]"
-                        )
-                    all_pins = multi_pin_nets.get(pin_info.net_name)
-                    if all_pins:
-                        others = ", ".join(
-                            p for p in all_pins if p != pin_info.pin_name
-                        )
-                        if others:
-                            comment += (
-                                f" [WARNING: net also connects to {others}]"
-                            )
                     lines.append(f"#define {const_name} {pin_val}{comment}")
                 lines.append("")
+
+        if multi_pin_nets:
+            lines.extend(
+                [
+                    "// Multi-pin nets: one indexed constant per pin, no"
+                    " single constant for the net",
+                ]
+            )
+            for net in sorted(multi_pin_nets, key=natural_key):
+                pin_list = multi_pin_nets[net]
+                for pseudo, pin in zip(
+                    indexed_names(net, len(pin_list)), pin_list, strict=True
+                ):
+                    const_name = name_lookup[pseudo]
+                    pin_val = arduino_pin_value(pin, mcu_name)
+                    if pin_val is None:
+                        lines.append(
+                            f'#error "PinmapGen: {const_name} ({pin}) has '
+                            'no Arduino pin number for this MCU"'
+                        )
+                        continue
+                    lines.append(
+                        f"#define {const_name} {pin_val}"
+                        f"  // net {comment_text(net)} on {pin}"
+                        f" ({len(pin_list)} pins share this net)"
+                    )
+            lines.append("")
 
         # Generate differential pair structures
         if diff_pairs:
